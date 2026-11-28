@@ -63,7 +63,7 @@ class MainActivity : AppCompatActivity() {
         val targetMode = when (savedTheme) {
             "light" -> AppCompatDelegate.MODE_NIGHT_NO
             "pitch_black", "liquid_glass" -> AppCompatDelegate.MODE_NIGHT_YES
-            "system" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            "system", "material_you", "pixel_expressive" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
             else -> AppCompatDelegate.MODE_NIGHT_YES
         }
         if (delegate.localNightMode != targetMode) {
@@ -108,6 +108,7 @@ class MainActivity : AppCompatActivity() {
         val targetRadioId = when (prefs.getString("theme_override", "dark")) {
             "light" -> R.id.radioThemeLight
             "material_you" -> R.id.radioThemeMaterialYou
+            "pixel_expressive" -> R.id.radioThemePixelExpressive
             "pitch_black" -> R.id.radioThemePitchBlack
             "liquid_glass" -> R.id.radioThemeLiquidGlass
             "system" -> R.id.radioThemeSystem
@@ -122,6 +123,7 @@ class MainActivity : AppCompatActivity() {
                 R.id.radioThemeLight -> "light" to AppCompatDelegate.MODE_NIGHT_NO
                 R.id.radioThemeDark -> "dark" to AppCompatDelegate.MODE_NIGHT_YES
                 R.id.radioThemeMaterialYou -> "material_you" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                R.id.radioThemePixelExpressive -> "pixel_expressive" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                 R.id.radioThemePitchBlack -> "pitch_black" to AppCompatDelegate.MODE_NIGHT_YES
                 R.id.radioThemeLiquidGlass -> "liquid_glass" to AppCompatDelegate.MODE_NIGHT_YES
                 else -> "system" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
@@ -137,6 +139,58 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Appearance updated", Toast.LENGTH_SHORT).show()
                 isUpdatingThemeUi = false
             }
+        }
+
+        val layoutStyleGroup = findViewById<RadioGroup>(R.id.layoutStyleRadioGroup)
+        when (prefs.getString("keyboard_layout_style", KeyboardThemeManager.LAYOUT_CLASSIC)) {
+            KeyboardThemeManager.LAYOUT_PIXEL_EXPRESSIVE ->
+                findViewById<RadioButton>(R.id.radioLayoutPixelExpressive)?.isChecked = true
+            else ->
+                findViewById<RadioButton>(R.id.radioLayoutClassic)?.isChecked = true
+        }
+        layoutStyleGroup?.setOnCheckedChangeListener { _, checkedId ->
+            val value = if (checkedId == R.id.radioLayoutPixelExpressive) {
+                KeyboardThemeManager.LAYOUT_PIXEL_EXPRESSIVE
+            } else {
+                KeyboardThemeManager.LAYOUT_CLASSIC
+            }
+            prefs.edit().putString("keyboard_layout_style", value).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+            Toast.makeText(this, "Keys layout updated", Toast.LENGTH_SHORT).show()
+        }
+
+        val keyShapeGroup = findViewById<RadioGroup>(R.id.keyShapeRadioGroup)
+        when (prefs.getString("key_shape", KeyboardThemeManager.SHAPE_ROUNDED)) {
+            KeyboardThemeManager.SHAPE_EXPRESSIVE_PILL ->
+                findViewById<RadioButton>(R.id.radioShapeExpressivePill)?.isChecked = true
+            KeyboardThemeManager.SHAPE_SHARP ->
+                findViewById<RadioButton>(R.id.radioShapeSharp)?.isChecked = true
+            else ->
+                findViewById<RadioButton>(R.id.radioShapeRounded)?.isChecked = true
+        }
+        keyShapeGroup?.setOnCheckedChangeListener { _, checkedId ->
+            val value = when (checkedId) {
+                R.id.radioShapeExpressivePill -> KeyboardThemeManager.SHAPE_EXPRESSIVE_PILL
+                R.id.radioShapeSharp -> KeyboardThemeManager.SHAPE_SHARP
+                else -> KeyboardThemeManager.SHAPE_ROUNDED
+            }
+            prefs.edit().putString("key_shape", value).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+            Toast.makeText(this, "Key shape updated", Toast.LENGTH_SHORT).show()
+        }
+
+        val switchShowNumberRow = findViewById<MaterialSwitch>(R.id.switchShowNumberRow)
+        switchShowNumberRow?.isChecked = prefs.getBoolean("show_number_row", true)
+        switchShowNumberRow?.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("show_number_row", isChecked).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+        }
+
+        val switchShowKeyBorders = findViewById<MaterialSwitch>(R.id.switchShowKeyBorders)
+        switchShowKeyBorders?.isChecked = prefs.getBoolean("show_key_borders", true)
+        switchShowKeyBorders?.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("show_key_borders", isChecked).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
         }
 
         updateMicPermissionUi()
@@ -197,16 +251,22 @@ class MainActivity : AppCompatActivity() {
         val fontStyleGroup = findViewById<RadioGroup>(R.id.fontStyleRadioGroup)
         when (prefs.getString("font_style", "bold")) {
             "system" -> findViewById<RadioButton>(R.id.radioFontSystem).isChecked = true
+            "pixel_sans" -> findViewById<RadioButton>(R.id.radioFontPixelSans)?.isChecked = true
             else -> findViewById<RadioButton>(R.id.radioFontBold).isChecked = true
         }
         fontStyleGroup.setOnCheckedChangeListener { _, checkedId ->
             val value = when (checkedId) {
                 R.id.radioFontSystem -> "system"
+                R.id.radioFontPixelSans -> "pixel_sans"
                 else -> "bold"
             }
             prefs.edit().putString("font_style", value).apply()
             CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
-            val msg = if (value == "system") getString(R.string.font_switched_system) else getString(R.string.font_switched_bold)
+            val msg = when (value) {
+                "system" -> getString(R.string.font_switched_system)
+                "pixel_sans" -> getString(R.string.font_switched_pixel_sans)
+                else -> getString(R.string.font_switched_bold)
+            }
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
 

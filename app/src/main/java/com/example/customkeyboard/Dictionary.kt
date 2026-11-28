@@ -9,7 +9,7 @@ import java.util.Collections
 import java.util.LinkedHashSet
 import java.util.concurrent.Executors
 import java.util.zip.GZIPInputStream
-import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.min
 
 /**
@@ -44,12 +44,16 @@ object Dictionary {
     private var enFrequentEntries: Array<Entry> = emptyArray()
     private var enLetterMap: Map<Char, List<Entry>> = emptyMap()
     private var enWordSet: HashSet<String> = HashSet()
+    @Volatile
+    private var enSymSpell: SymSpellIndex? = null
 
     private var arKeys: Array<String> = emptyArray()
     private var arEntries: Array<Entry> = emptyArray()
     private var arFrequentEntries: Array<Entry> = emptyArray()
     private var arLetterMap: Map<Char, List<Entry>> = emptyMap()
     private var arWordSet: HashSet<String> = HashSet()
+    @Volatile
+    private var arSymSpell: SymSpellIndex? = null
 
     private var emojiMap: Map<String, List<String>> = emptyMap()
     private var nextWordsMap: Map<String, List<String>> = emptyMap()
@@ -448,7 +452,10 @@ object Dictionary {
 
                 tempEnEntries.sortBy { it.key }
                 val tempEnKeys = Array(tempEnEntries.size) { tempEnEntries[it].key }
+                val tempEnWords = Array(tempEnEntries.size) { tempEnEntries[it].word }
+                val tempEnRanks = IntArray(tempEnEntries.size) { tempEnEntries[it].rank }
                 val tempEnArray = tempEnEntries.toTypedArray()
+                val tempEnSymSpell = SymSpellIndex(tempEnKeys, tempEnWords, tempEnRanks, maxIndexedWords = 25000)
 
                 // 2. Load Arabic dictionary
                 val arList = mutableListOf<String>()
@@ -472,6 +479,12 @@ object Dictionary {
                         "\u0642\u062f\u0645", "\u0631\u062c\u0644", "\u0637\u0639\u0627\u0645", "\u0623\u0643\u0644", "\u0643\u0648\u0631\u0629", "\u0643\u0631\u0629", "\u062a\u0633\u062a", "\u0627\u062e\u062a\u0628\u0627\u0631", "\u0633\u062d\u0631"
                     ))
                 }
+                val existingArNorms = arList.map { normalizeArabic(it) }.toHashSet()
+                for (bw in builtInArabicWords) {
+                    if (!bw.contains(' ') && existingArNorms.add(normalizeArabic(bw))) {
+                        arList.add(bw)
+                    }
+                }
 
                 val tempArEntries = ArrayList<Entry>(arList.size)
                 val tempArSet = HashSet<String>(arList.size)
@@ -486,7 +499,10 @@ object Dictionary {
 
                 tempArEntries.sortBy { it.key }
                 val tempArKeys = Array(tempArEntries.size) { tempArEntries[it].key }
+                val tempArWords = Array(tempArEntries.size) { tempArEntries[it].word }
+                val tempArRanks = IntArray(tempArEntries.size) { tempArEntries[it].rank }
                 val tempArArray = tempArEntries.toTypedArray()
+                val tempArSymSpell = SymSpellIndex(tempArKeys, tempArWords, tempArRanks, maxIndexedWords = 15000)
 
                 // 3. Load Word-to-Emoji offline map
                 val tempEmojiMap = mutableMapOf<String, List<String>>()
@@ -565,11 +581,13 @@ object Dictionary {
                 enFrequentEntries = tempEnFrequent
                 enLetterMap = tempEnLetterMap
                 enWordSet = tempEnSet
+                enSymSpell = tempEnSymSpell
                 arKeys = tempArKeys
                 arEntries = tempArArray
                 arFrequentEntries = tempArFrequent
                 arLetterMap = tempArLetterMap
                 arWordSet = tempArSet
+                arSymSpell = tempArSymSpell
                 emojiMap = tempEmojiMap
                 nextWordsMap = tempNextWordsMap
 
@@ -949,6 +967,18 @@ object Dictionary {
         "your" to listOf("name", "phone", "time", "help", "order", "place"),
         "fire" to listOf("alarm", "department", "truck", "station", "hazard"),
         "please" to listOf("help", "send", "check", "call", "let", "give", "tell"),
+        "i'm" to listOf("sorry", "good", "going", "sure", "happy", "not", "on", "here"),
+        "don't" to listOf("know", "worry", "think", "want", "have", "forget", "be"),
+        "can't" to listOf("wait", "believe", "do", "find", "see", "help"),
+        "won't" to listOf("be", "take", "have", "do", "work"),
+        "there" to listOf("is", "are", "was", "were", "will"),
+        "when" to listOf("you", "we", "i", "it", "are", "did"),
+        "no" to listOf("problem", "worries", "way", "one", "thank", "more"),
+        "talk" to listOf("to", "soon", "later", "about"),
+        "on" to listOf("the", "my", "time", "your", "this"),
+        "in" to listOf("the", "a", "my", "this", "time"),
+        "to" to listOf("the", "be", "do", "see", "you", "go", "get"),
+        "for" to listOf("the", "you", "me", "a", "sure", "this"),
 
         // Arabic Bigrams
         "\u0627\u0644\u0633\u0644\u0627\u0645" to listOf("\u0639\u0644\u064a\u0643\u0645", "\u0648\u0631\u062d\u0645\u0629", "\u0648\u0627\u0644\u0623\u0645\u0627\u0646"),
@@ -956,8 +986,8 @@ object Dictionary {
         "\u0645\u0633\u0627\u0621" to listOf("\u0627\u0644\u062e\u064a\u0631", "\u0627\u0644\u0646\u0648\u0631", "\u0627\u0644\u0648\u0631\u062f", "\u0627\u0644\u0641\u0644", "\u0627\u0644\u062c\u0645\u0627\u0644"),
         "\u0634\u0643\u0631\u0627" to listOf("\u062c\u0632\u064a\u0644\u0627", "\u0644\u0643", "\u064a\u0627", "\u062c\u062f\u0627", "\u0643\u062a\u064a\u0631", "\u062d\u0628\u064a\u0628\u064a"),
         "\u0627\u0644\u062d\u0645\u062f" to listOf("\u0644\u0644\u0647", "\u0648\u0627\u0644\u0634\u0643\u0631 \u0644\u0644\u0647"),
-        "\u0627\u0646" to listOf("\u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u0643\u0646\u062a", "\u0644\u0645", "\u0643\u0627\u0646"),
-        "\u0625\u0646" to listOf("\u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u0643\u0646\u062a", "\u0644\u0645", "\u0643\u0627\u0646"),
+        "\u0627\u0646" to listOf("\u0634\u0627\u0621", "\u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u0643\u0646\u062a", "\u0644\u0645", "\u0643\u0627\u0646"),
+        "\u0625\u0646" to listOf("\u0634\u0627\u0621", "\u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u0643\u0646\u062a", "\u0644\u0645", "\u0643\u0627\u0646"),
         "\u0639\u0627\u0645\u0644" to listOf("\u0627\u064a\u0647", "\u0627\u064a", "\u062a\u0645\u0627\u0645", "\u0634\u063a\u0644"),
         "\u0627\u0632\u064a\u0643" to listOf("\u064a\u0627", "\u0639\u0627\u0645\u0644 \u0627\u064a\u0647", "\u0627\u062e\u0628\u0627\u0631\u0643"),
         "\u062a\u0645\u0627\u0645" to listOf("\u062c\u062f\u0627", "\u0627\u0644\u062d\u0645\u062f \u0644\u0644\u0647", "\u064a\u0627 \u0628\u0627\u0634\u0627", "\u0643\u062f\u0647"),
@@ -967,167 +997,193 @@ object Dictionary {
         "\u0647\u064a" to listOf("\u0641\u064a\u0646", "\u0643\u0627\u0646\u062a", "\u0642\u0627\u0644\u062a", "\u0631\u0627\u064a\u062d\u0629"),
         "\u0643\u0644" to listOf("\u0633\u0646\u0629", "\u0639\u0627\u0645", "\u064a\u0648\u0645", "\u062d\u0627\u062c\u0629", "\u0645\u0631\u0629", "\u0648\u0627\u062d\u062f"),
         "\u0641\u064a" to listOf("\u0627\u0644\u0628\u064a\u062a", "\u0627\u0644\u0634\u063a\u0644", "\u0627\u0644\u0637\u0631\u064a\u0642", "\u0645\u0635\u0631", "\u0643\u0644 \u0645\u0643\u0627\u0646"),
-        "\u0645\u0639" to listOf("\u0627\u0644\u0633\u0644\u0627\u0645\u0629", "\u0623\u0644\u0641 \u0633\u0644\u0627\u0645\u0629", "\u0628\u0639\u0636", "\u062d\u0628\u064a\u0628\u064a")
+        "\u0645\u0639" to listOf("\u0627\u0644\u0633\u0644\u0627\u0645\u0629", "\u0623\u0644\u0641 \u0633\u0644\u0627\u0645\u0629", "\u0628\u0639\u0636", "\u062d\u0628\u064a\u0628\u064a"),
+        "\u0645\u0646" to listOf("\u0641\u0636\u0644\u0643", "\u063a\u064a\u0631", "\u0627\u0644\u0644\u0647", "\u0642\u0628\u0644", "\u062c\u062f\u064a\u062f"),
+        "\u0628\u0627\u0631\u0643" to listOf("\u0627\u0644\u0644\u0647", "\u0641\u064a\u0643", "\u0644\u0643"),
+        "\u062c\u0632\u0627\u0643" to listOf("\u0627\u0644\u0644\u0647", "\u062e\u064a\u0631\u0627"),
+        "\u0645\u0639\u0644\u0634" to listOf("\u064a\u0627", "\u062d\u0628\u064a\u0628\u064a", "\u0648\u0627\u0644\u0644\u0647"),
+        "\u064a\u0627" to listOf("\u0631\u0628", "\u062d\u0628\u064a\u0628\u064a", "\u0623\u062e\u064a", "\u063a\u0627\u0644\u064a", "\u0633\u0644\u0627\u0645"),
+        "\u0643\u064a\u0641" to listOf("\u062d\u0627\u0644\u0643", "\u0627\u0644\u062d\u0627\u0644", "\u0623\u0645\u0648\u0631\u0643"),
+        "\u0645\u0627\u0634\u064a" to listOf("\u062a\u0645\u0627\u0645", "\u064a\u0627", "\u062d\u0628\u064a\u0628\u064a"),
+        "\u062a\u0633\u0628\u062d" to listOf("\u0639\u0644\u0649", "\u0628\u062e\u064a\u0631"),
+        "\u062a\u0635\u0628\u062d" to listOf("\u0639\u0644\u0649", "\u0628\u062e\u064a\u0631")
     )
 
     /**
-     * Keyboard-aware distance & proximity evaluator (Layer 2 - Real Spelling Correction).
-     * Calculates Euclidean distance on physical keyboard layouts so fat-fingered neighbors
-     * (e.g., 'i' and 'o' in "giod" -> "good") score drastically higher than unrelated letters.
+     * Keyboard-aware distance & proximity evaluator delegating to SpatialDecoder.
      */
     object KeyboardDistance {
-        private val qwertyCoords = mapOf(
-            'q' to Pair(0f, 0f), 'w' to Pair(1f, 0f), 'e' to Pair(2f, 0f), 'r' to Pair(3f, 0f), 't' to Pair(4f, 0f),
-            'y' to Pair(5f, 0f), 'u' to Pair(6f, 0f), 'i' to Pair(7f, 0f), 'o' to Pair(8f, 0f), 'p' to Pair(9f, 0f),
-            'a' to Pair(0.5f, 1f), 's' to Pair(1.5f, 1f), 'd' to Pair(2.5f, 1f), 'f' to Pair(3.5f, 1f), 'g' to Pair(4.5f, 1f),
-            'h' to Pair(5.5f, 1f), 'j' to Pair(6.5f, 1f), 'k' to Pair(7.5f, 1f), 'l' to Pair(8.5f, 1f),
-            'z' to Pair(1f, 2f), 'x' to Pair(2f, 2f), 'c' to Pair(3f, 2f), 'v' to Pair(4f, 2f), 'b' to Pair(5f, 2f),
-            'n' to Pair(6f, 2f), 'm' to Pair(7f, 2f)
-        )
-
-        private val arabicCoords = mapOf(
-            '\u0636' to Pair(0f, 0f), '\u0635' to Pair(1f, 0f), '\u062b' to Pair(2f, 0f), '\u0642' to Pair(3f, 0f), '\u0641' to Pair(4f, 0f),
-            '\u063a' to Pair(5f, 0f), '\u0639' to Pair(6f, 0f), '\u0647' to Pair(7f, 0f), '\u062e' to Pair(8f, 0f), '\u062d' to Pair(9f, 0f), '\u062c' to Pair(10f, 0f), '\u062f' to Pair(11f, 0f),
-            '\u0634' to Pair(0.5f, 1f), '\u0633' to Pair(1.5f, 1f), '\u064a' to Pair(2.5f, 1f), '\u0628' to Pair(3.5f, 1f), '\u0644' to Pair(4.5f, 1f),
-            '\u0627' to Pair(5.5f, 1f), '\u062a' to Pair(6.5f, 1f), '\u0646' to Pair(7.5f, 1f), '\u0645' to Pair(8.5f, 1f), '\u0643' to Pair(9.5f, 1f), '\u0637' to Pair(10.5f, 1f),
-            '\u0626' to Pair(1f, 2f), '\u0621' to Pair(2f, 2f), '\u0624' to Pair(3f, 2f), '\u0631' to Pair(4f, 2f),
-            '\u0649' to Pair(5.5f, 2f), '\u0629' to Pair(6.5f, 2f), '\u0648' to Pair(7.5f, 2f), '\u0632' to Pair(8.5f, 2f), '\u0638' to Pair(9.5f, 2f)
-        )
-
-        private val vowels = setOf('a', 'e', 'i', 'o', 'u')
-
         fun substitutionCost(c1: Char, c2: Char, isArabic: Boolean): Float {
-            if (c1 == c2) return 0.0f
-
-            if (isArabic) {
-                if ((c1 in "\u0623\u0625\u0622\u0627" && c2 in "\u0623\u0625\u0622\u0627") || (c1 in "\u064a\u0649" && c2 in "\u064a\u0649") || (c1 in "\u0629\u0647" && c2 in "\u0629\u0647")) {
-                    return 0.15f
-                }
-                val p1 = arabicCoords[c1]
-                val p2 = arabicCoords[c2]
-                if (p1 != null && p2 != null) {
-                    val dx = p1.first - p2.first
-                    val dy = p1.second - p2.second
-                    val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-                    if (dist <= 1.25f) return 0.5f
-                    if (dist <= 2.2f) return 0.85f
-                }
-                return 1.35f
-            }
-
-            // Vowel swap bonus (e.g. definately <-> definitely) \u2014 checked before keyboard
-            // distance since most vowel pairs are also keyboard-adjacent and would
-            // otherwise always be caught by that bracket first
-            if (c1 in vowels && c2 in vowels) return 0.60f
-
-            // English QWERTY
-            val p1 = qwertyCoords[c1]
-            val p2 = qwertyCoords[c2]
-            if (p1 != null && p2 != null) {
-                val dx = p1.first - p2.first
-                val dy = p1.second - p2.second
-                val dist = kotlin.math.sqrt(dx * dx + dy * dy)
-                if (dist <= 1.25f) return 0.45f // Direct adjacent neighbor key (e.g. i and o in giod -> good)
-                if (dist <= 2.2f) return 0.85f // Near neighbor key
-            }
-
-            return 1.35f
+            return SpatialDecoder.substitutionCost(c1, c2, isArabic, touchPoint = null)
         }
 
-        /**
-         * Damerau-Levenshtein distance with keyboard proximity weights and adjacent character transposition.
-         */
         fun distance(s1: String, s2: String, isArabic: Boolean): Float {
-            val l1 = s1.length
-            val l2 = s2.length
-            if (l1 == 0) return l2 * 0.85f
-            if (l2 == 0) return l1 * 0.85f
-
-            val dp = Array(l1 + 1) { FloatArray(l2 + 1) }
-            for (i in 0..l1) dp[i][0] = i * 0.85f
-            for (j in 0..l2) dp[0][j] = j * 0.85f
-
-            for (i in 1..l1) {
-                val c1 = s1[i - 1]
-                for (j in 1..l2) {
-                    val c2 = s2[j - 1]
-                    val subCost = substitutionCost(c1, c2, isArabic)
-                    var minCost = minOf(
-                        dp[i - 1][j] + 0.85f, // deletion
-                        dp[i][j - 1] + 0.85f, // insertion
-                        dp[i - 1][j - 1] + subCost // match or substitution
-                    )
-
-                    // Transposition (e.g. becuase -> because, recieve -> receive, teh -> the)
-                    if (i > 1 && j > 1 && s1[i - 1] == s2[j - 2] && s1[i - 2] == s2[j - 1]) {
-                        minCost = minOf(minCost, dp[i - 2][j - 2] + 0.65f)
-                    }
-
-                    dp[i][j] = minCost
-                }
-            }
-            return dp[l1][l2]
+            return SpatialDecoder.spatialDistance(s1, s2, isArabic, touchPoints = emptyList())
         }
     }
 
+    private fun buildFallbackSymSpell(isArabic: Boolean): SymSpellIndex {
+        val coreWords = if (isArabic) {
+            (builtInArabicWords + listOf(
+                "\u0627\u0644\u0644\u0647", "\u0641\u064a", "\u0645\u0646", "\u0639\u0644\u0649", "\u0625\u0644\u0649", "\u0647\u0630\u0627", "\u0623\u0646\u0627", "\u0623\u0646\u062a", "\u0645\u0639", "\u0643\u0644",
+                "\u0627\u0644\u062e\u064a\u0631", "\u0627\u0644\u0646\u0648\u0631", "\u0634\u0627\u0621", "\u0639\u0644\u064a\u0643\u0645", "\u0639\u0627\u0645\u0644", "\u0627\u064a\u0647", "\u062c\u062f\u0627", "\u062c\u0632\u064a\u0644\u0627", "\u062d\u0628\u064a\u0628\u064a", "\u0628\u062e\u064a\u0631"
+            )).filter { !it.contains(' ') }
+        } else {
+            (listOf(
+                "the", "be", "to", "of", "and", "a", "in", "that", "have", "i", "it", "for", "not", "on", "with",
+                "he", "as", "you", "do", "at", "this", "but", "his", "by", "from", "they", "we", "say", "her", "she",
+                "am", "are", "is", "was", "were", "will", "can", "go", "going", "know", "how", "what", "when", "where",
+                "why", "who", "all", "one", "lot", "morning", "night", "day", "word", "work", "hand", "friend", "hello"
+            ) + builtInEnglishWords + commonTypoOverrides.values.flatten().filter { !it.contains(' ') })
+        }
+
+        val entries = ArrayList<Entry>(coreWords.size)
+        val seen = HashSet<String>()
+        coreWords.forEachIndexed { idx, w ->
+            val key = if (isArabic) normalizeArabic(w) else w.lowercase()
+            if (key.isNotEmpty() && seen.add(key)) {
+                entries.add(Entry(key, w, idx * 5))
+            }
+        }
+        entries.sortBy { it.key }
+        return SymSpellIndex(
+            keys = Array(entries.size) { entries[it].key },
+            words = Array(entries.size) { entries[it].word },
+            ranks = IntArray(entries.size) { entries[it].rank },
+            maxIndexedWords = entries.size
+        )
+    }
+
+    @Volatile
+    private var fallbackEnSymSpell: SymSpellIndex? = null
+    @Volatile
+    private var fallbackArSymSpell: SymSpellIndex? = null
+
+    private fun getSymSpell(isArabic: Boolean): SymSpellIndex {
+        return if (isArabic) {
+            arSymSpell ?: fallbackArSymSpell ?: buildFallbackSymSpell(true).also { fallbackArSymSpell = it }
+        } else {
+            enSymSpell ?: fallbackEnSymSpell ?: buildFallbackSymSpell(false).also { fallbackEnSymSpell = it }
+        }
+    }
+
+    private fun assetNextWordPosition(prevWord: String, prevPrevWord: String, candidateKey: String, isArabic: Boolean): Int {
+        if (prevWord.isEmpty()) return -1
+        val norm1 = if (isArabic) normalizeArabic(prevWord) else prevWord
+        if (prevPrevWord.isNotEmpty()) {
+            val phrase2 = "$prevPrevWord $prevWord"
+            val norm2 = if (isArabic) normalizeArabic(phrase2) else phrase2
+            val pTri = builtInNextWords[phrase2]?.indexOfFirst { it.equals(candidateKey, ignoreCase = true) } ?: -1
+            if (pTri >= 0) return pTri
+            val pTriNorm = nextWordsMap[norm2]?.indexOfFirst { it.equals(candidateKey, ignoreCase = true) } ?: -1
+            if (pTriNorm >= 0) return pTriNorm
+        }
+        val pBi = builtInNextWords[prevWord]?.indexOfFirst { it.equals(candidateKey, ignoreCase = true) }
+            ?: builtInNextWords[norm1]?.indexOfFirst { it.equals(candidateKey, ignoreCase = true) }
+            ?: -1
+        if (pBi >= 0) return pBi
+        return nextWordsMap[prevWord]?.indexOfFirst { it.equals(candidateKey, ignoreCase = true) }
+            ?: nextWordsMap[norm1]?.indexOfFirst { it.equals(candidateKey, ignoreCase = true) }
+            ?: -1
+    }
+
+    private fun bigramScoreBetween(leftKey: String, rightKey: String, isArabic: Boolean): Float {
+        var score = 0f
+        val userBi = UserHabitsManager.getBigramScore(leftKey, rightKey)
+        if (userBi > 0) score += 1600f + ln((userBi + 1).toDouble()).toFloat() * 800f
+        val pos = assetNextWordPosition(leftKey, "", rightKey, isArabic)
+        if (pos >= 0) score += (12 - pos).coerceAtLeast(2) * 260f
+        return score
+    }
+
     /**
-     * Next-word prediction utilizing the last 2-3 words (Layer 3 - Much Smarter Next-Word Prediction).
+     * Next-word prediction utilizing the last 2-3 words weighted by corpus probability,
+     * positional transition rank, and UserHabitsManager personal trigrams/bigrams.
      */
     fun getNextWords(previousWords: List<String>, isArabic: Boolean, limit: Int = 8): List<String> {
         val words = previousWords.map { it.trim() }.filter { it.isNotEmpty() }
         if (words.isEmpty()) return emptyList()
 
-        val results = LinkedHashSet<String>()
+        val candidateScores = LinkedHashMap<String, Float>()
+        val symSpell = getSymSpell(isArabic)
+
+        fun addCandidate(word: String, baseScore: Float) {
+            if (!isMatchingLanguage(word, isArabic)) return
+            val key = if (isArabic) normalizeArabic(word) else word.lowercase()
+            val rank = symSpell.getBestRank(key) ?: 20000
+            val priorBoost = SpatialDecoder.corpusPriorScore(rank) * 0.12f
+            val total = baseScore + priorBoost
+            val existing = candidateScores[word]
+            if (existing == null || total > existing) {
+                candidateScores[word] = total
+            }
+        }
 
         val p1 = words.getOrNull(0)?.lowercase() ?: ""
         val p2 = words.getOrNull(1)?.lowercase() ?: ""
         val p3 = words.getOrNull(2)?.lowercase() ?: ""
 
-        // 1. Check User Habits learned trigrams and bigrams first (Layer 4)
-        val userLearned = UserHabitsManager.getLearnedNextWords(p1, p2, isArabic, limit = 6)
-        for (w in userLearned) {
-            if (isMatchingLanguage(w, isArabic)) results.add(w)
+        // 1. User Habits learned trigrams and bigrams
+        val userLearned = UserHabitsManager.getLearnedNextWords(p1, p2, isArabic, limit = 8)
+        userLearned.forEachIndexed { idx, w ->
+            val tri = if (p2.isNotEmpty()) UserHabitsManager.getTrigramScore(p2, p1, w) else 0
+            val bi = UserHabitsManager.getBigramScore(p1, w)
+            val bonus = 9000f + (tri * 1400f) + (bi * 700f) - (idx * 120f)
+            addCandidate(w, bonus)
         }
 
-        // 2. Check 3-word phrase context (e.g. "i am going" -> "to", "home", "there")
+        // 2. 3-word phrase context (e.g. "i am going" -> "to", "home", "there")
         if (p3.isNotEmpty() && p2.isNotEmpty() && p1.isNotEmpty()) {
             val phrase3 = "$p3 $p2 $p1"
             val norm3 = if (isArabic) normalizeArabic(phrase3) else phrase3
-            builtInNextWords[phrase3]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            builtInNextWords[norm3]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            nextWordsMap[phrase3]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            nextWordsMap[norm3]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
+            listOfNotNull(builtInNextWords[phrase3], builtInNextWords[norm3], nextWordsMap[phrase3], nextWordsMap[norm3])
+                .forEach { list ->
+                    list.forEachIndexed { idx, w ->
+                        addCandidate(w, 7200f - (idx * 220f))
+                    }
+                }
         }
 
-        // 3. Check 2-word phrase context (e.g. "am going" -> "to", "good morning" -> "everyone")
+        // 3. 2-word phrase context (e.g. "am going" -> "to", "good morning" -> "everyone")
         if (p2.isNotEmpty() && p1.isNotEmpty()) {
             val phrase2 = "$p2 $p1"
             val norm2 = if (isArabic) normalizeArabic(phrase2) else phrase2
-            builtInNextWords[phrase2]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            builtInNextWords[norm2]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            nextWordsMap[phrase2]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            nextWordsMap[norm2]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
+            listOfNotNull(builtInNextWords[phrase2], builtInNextWords[norm2], nextWordsMap[phrase2], nextWordsMap[norm2])
+                .forEach { list ->
+                    list.forEachIndexed { idx, w ->
+                        addCandidate(w, 5600f - (idx * 210f))
+                    }
+                }
         }
 
         // 4. Single preceding word bigrams
         if (p1.isNotEmpty()) {
             val norm1 = if (isArabic) normalizeArabic(p1) else p1
-            builtInNextWords[p1]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            builtInNextWords[norm1]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            nextWordsMap[p1]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
-            nextWordsMap[norm1]?.filter { isMatchingLanguage(it, isArabic) }?.let { results.addAll(it) }
+            listOfNotNull(builtInNextWords[p1], builtInNextWords[norm1], nextWordsMap[p1], nextWordsMap[norm1])
+                .forEach { list ->
+                    list.forEachIndexed { idx, w ->
+                        addCandidate(w, 3800f - (idx * 180f))
+                    }
+                }
         }
 
-        // Fallback defaults
-        if (results.isEmpty()) {
-            if (isArabic) {
-                results.addAll(listOf("\u0641\u064a", "\u0645\u0646", "\u0639\u0644\u0649", "\u064a\u0627", "\u062a\u0645\u0627\u0645", "\u062c\u062f\u0627", "\u0643\u062a\u064a\u0631", "\u0645\u0639\u0627\u0643", "\u0625\u0646 \u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u0627\u0644\u062d\u0645\u062f \u0644\u0644\u0647"))
+        if (candidateScores.isEmpty()) {
+            val defaults = if (isArabic) {
+                listOf("\u0641\u064a", "\u0645\u0646", "\u0639\u0644\u0649", "\u064a\u0627", "\u062a\u0645\u0627\u0645", "\u062c\u062f\u0627", "\u0643\u062a\u064a\u0631", "\u0645\u0639\u0627\u0643", "\u0625\u0646 \u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u0627\u0644\u062d\u0645\u062f \u0644\u0644\u0647")
             } else {
-                results.addAll(listOf("to", "the", "and", "it", "is", "for", "you", "in", "with", "that"))
+                listOf("to", "the", "and", "it", "is", "for", "you", "in", "with", "that")
             }
+            return defaults.filter { isMatchingLanguage(it, isArabic) }.take(limit)
         }
 
-        return results.filter { isMatchingLanguage(it, isArabic) }.take(limit).toList()
+        val dedup = LinkedHashSet<String>()
+        return candidateScores.entries
+            .sortedByDescending { it.value }
+            .mapNotNull { entry ->
+                val norm = if (isArabic) normalizeArabic(entry.key) else entry.key.lowercase()
+                if (dedup.add(norm)) entry.key else null
+            }
+            .take(limit)
     }
 
     fun getNextWords(previousWord: String, isArabic: Boolean, limit: Int = 8): List<String> {
@@ -1136,153 +1192,116 @@ object Dictionary {
     }
 
     /**
-     * Real spelling correction with keyboard-aware distance (Layer 2 - Real Spelling Correction).
-     * Evaluates candidates using KeyboardDistance so fat-finger substitutions (e.g. "giod" -> "good"),
-     * transpositions ("becuase" -> "because", "recieve" -> "receive", "teh" -> "the"),
-     * vowel swaps ("definately" -> "definitely"), and missing characters ("goverment" -> "government")
-     * are accurately corrected even when not explicitly listed in overrides.
+     * Sub-millisecond SymSpell + Spatial Touch-Coordinate spelling correction.
      */
     private var lastTypoQuery: String? = null
     private var lastTypoIsArabic: Boolean = false
     private var lastTypoResult: List<String> = emptyList()
 
-    fun getTypoCorrections(word: String, isArabic: Boolean, limit: Int = 5): List<String> {
+    fun getTypoCorrections(
+        word: String,
+        isArabic: Boolean,
+        limit: Int = 5,
+        touchPoints: List<SpatialDecoder.TouchPoint> = emptyList()
+    ): List<String> {
         val query = if (isArabic) normalizeArabic(word) else word.trim().lowercase()
         if (query.length < 2) return emptyList()
 
-        if (query == lastTypoQuery && isArabic == lastTypoIsArabic) {
+        val useCache = touchPoints.isEmpty()
+        if (useCache && query == lastTypoQuery && isArabic == lastTypoIsArabic) {
             return lastTypoResult.take(limit)
         }
+
+        val results = mutableListOf<String>()
+        val seenResultKeys = HashSet<String>()
 
         // 1. Instant check for common manual overrides / contractions
         val override = commonTypoOverrides[query]
         if (override != null) {
-            val matched = override.filter { isMatchingLanguage(it, isArabic) }.take(limit).map { matchCasing(word, it) }
-            if (matched.isNotEmpty()) return matched
+            for (o in override) {
+                if (isMatchingLanguage(o, isArabic)) {
+                    val cased = matchCasing(word, o)
+                    val cKey = if (isArabic) normalizeArabic(cased) else cased.lowercase()
+                    if (seenResultKeys.add(cKey)) results.add(cased)
+                }
+            }
         }
 
         if (!isArabic) {
             val contraction = contractionsMap[query]
             if (contraction != null && isMatchingLanguage(contraction, false)) {
-                return listOf(matchCasing(word, contraction))
+                val cased = matchCasing(word, contraction)
+                if (seenResultKeys.add(cased.lowercase())) results.add(cased)
             }
         }
 
-        if (!isLoaded) return emptyList()
+        val symSpell = getSymSpell(isArabic)
+        val candidatePool = ArrayList<SymSpellIndex.Hit>(64)
+        val seenKeys = HashSet<String>(64)
 
-        val candidateEntries = mutableListOf<Entry>()
-        val seenCandidateKeys = HashSet<String>()
+        // 2. SymSpell O(1) delete-index lookup across full indexed vocabulary
+        for (hit in symSpell.lookupCandidates(query, maxCandidates = 56)) {
+            if (seenKeys.add(hit.key)) {
+                candidatePool.add(hit)
+            }
+        }
 
-        // 2. Scan user learned words (Layer 4 - Personal Learning)
-        val topUserWords = UserHabitsManager.getTopLearnedWords(isArabic, limit = 100)
-        for (uWord in topUserWords) {
+        // 3. Personal user habits (high-frequency user words)
+        val topUserWords = UserHabitsManager.getTopLearnedWords(isArabic, limit = 80)
+        topUserWords.forEachIndexed { idx, uWord ->
             val uKey = if (isArabic) normalizeArabic(uWord) else uWord.lowercase()
-            if (isMatchingLanguage(uWord, isArabic) && seenCandidateKeys.add(uKey)) {
-                candidateEntries.add(Entry(uKey, uWord, rank = 100))
+            if (isMatchingLanguage(uWord, isArabic) && seenKeys.add(uKey)) {
+                candidatePool.add(SymSpellIndex.Hit(-1, uKey, uWord, rank = 50 + idx * 5))
             }
         }
 
-        val letterMap = if (isArabic) arLetterMap else enLetterMap
-        val frequentEntries = if (isArabic) arFrequentEntries else enFrequentEntries
-        val firstChar = query.firstOrNull() ?: ' '
-
-        // A. Candidates starting with same initial char.
-        // Each letter's bucket is already ordered by rank (frequency), not
-        // alphabetically, so a bounded scan still reaches the words that matter
-        // most first \u2014 this cap just keeps a single keystroke's worth of work
-        // bounded instead of rescanning an entire 10k+ entry bucket every time.
-        letterMap[firstChar]?.let { sameLetterList ->
-            val count = min(sameLetterList.size, 4000)
-            for (i in 0 until count) {
-                val entry = sameLetterList[i]
-                if (seenCandidateKeys.add(entry.key)) {
-                    candidateEntries.add(entry)
-                }
-            }
-        }
-
-        // B. Candidates starting with adjacent keyboard neighbor keys (in case 1st char was fat-fingered)
-        if (!isArabic) {
-            qwertyNeighbors[firstChar]?.forEach { neighborChar ->
-                letterMap[neighborChar]?.let { neighborList ->
-                    val count = min(neighborList.size, 500)
-                    for (i in 0 until count) {
-                        val entry = neighborList[i]
-                        if (seenCandidateKeys.add(entry.key)) {
-                            candidateEntries.add(entry)
-                        }
-                    }
-                }
-            }
-
-            // Also check transposition of first two characters (e.g. "teh" -> "the", "wodr" -> "word")
-            if (query.length >= 2) {
-                val secondChar = query[1]
-                letterMap[secondChar]?.let { secondList ->
-                    val count = min(secondList.size, 500)
-                    for (i in 0 until count) {
-                        val entry = secondList[i]
-                        if (seenCandidateKeys.add(entry.key)) {
-                            candidateEntries.add(entry)
-                        }
-                    }
-                }
-            }
-        }
-
-        // C. Candidates from top high-frequency dictionary words
-        val freqScanCount = min(frequentEntries.size, 4000)
-        for (i in 0 until freqScanCount) {
-            val entry = frequentEntries[i]
-            if (seenCandidateKeys.add(entry.key)) {
-                candidateEntries.add(entry)
-            }
-        }
-
-        val maxAllowedDist = if (query.length <= 4) 1.65f else 2.6f
+        val maxAllowedDist = if (query.length <= 4) 1.65f else 2.65f
         val maxLenDiff = if (query.length <= 4) 1 else 3
 
-        val scoredCandidates = mutableListOf<Pair<String, Float>>()
+        val scoredCandidates = ArrayList<Pair<String, Float>>(candidatePool.size)
+        for (hit in candidatePool) {
+            val key = hit.key
+            if (kotlin.math.abs(key.length - query.length) > maxLenDiff) continue
 
-        for (entry in candidateEntries) {
-            val key = entry.key
-            if (abs(key.length - query.length) > maxLenDiff) continue
-
-            val dist = KeyboardDistance.distance(query, key, isArabic)
+            val dist = SpatialDecoder.spatialDistance(query, key, isArabic, touchPoints)
             if (dist <= maxAllowedDist) {
-                // Scoring formula: distance penalty + dictionary frequency + user habit bonus + start letter bonus
-                var score = - (dist * 8000f) + (9800f / (1f + entry.rank / 3000f))
-
-                if (key.isNotEmpty() && key[0] == firstChar) {
-                    score += 400f
-                }
-
-                val userFreq = UserHabitsManager.getWordFrequency(entry.word)
-                if (userFreq > 0) {
-                    score += (userFreq * 900f + 500f)
-                }
-
-                scoredCandidates.add(entry.word to score)
+                val userFreq = UserHabitsManager.getWordFrequency(hit.word)
+                val score = SpatialDecoder.scoreCandidate(
+                    query = query,
+                    candidateKey = key,
+                    rank = hit.rank,
+                    isExactOrPrefix = false,
+                    editDistance = dist,
+                    userFreq = userFreq,
+                    bigramCount = 0,
+                    trigramCount = 0,
+                    assetNextWordPos = -1
+                )
+                scoredCandidates.add(hit.word to score)
             }
         }
 
         scoredCandidates.sortByDescending { it.second }
 
-        val results = mutableListOf<String>()
-        val seenResultKeys = HashSet<String>()
-        for (cand in scoredCandidates) {
-            val cKey = if (isArabic) normalizeArabic(cand.first) else cand.first.lowercase()
+        for ((candWord, _) in scoredCandidates) {
+            if (results.size >= limit) break
+            val cKey = if (isArabic) normalizeArabic(candWord) else candWord.lowercase()
             if (seenResultKeys.add(cKey)) {
-                results.add(matchCasing(word, cand.first))
-                if (results.size >= limit) break
+                results.add(matchCasing(word, candWord))
             }
         }
 
-        lastTypoQuery = query
-        lastTypoIsArabic = isArabic
-        lastTypoResult = results
+        if (useCache) {
+            lastTypoQuery = query
+            lastTypoIsArabic = isArabic
+            lastTypoResult = results
+        }
 
-        return results
+        return results.take(limit)
+    }
+
+    fun getTypoCorrections(word: String, isArabic: Boolean, limit: Int = 5): List<String> {
+        return getTypoCorrections(word, isArabic, limit, emptyList())
     }
 
     private fun binarySearchStart(keys: Array<String>, prefix: String): Int {
@@ -1335,31 +1354,27 @@ object Dictionary {
         "\u0634\u0643\u0631\u0627", "\u0634\u0627\u0643\u0631", "\u0645\u0634\u0643\u0648\u0631", "\u062a\u0633\u0644\u0645", "\u064a\u0633\u0644\u0645\u0648",
         "\u0635\u0628\u0627\u062d", "\u0635\u0628\u0627\u062d \u0627\u0644\u062e\u064a\u0631", "\u0635\u0628\u0627\u062d \u0627\u0644\u0648\u0631\u062f", "\u0635\u0628\u0627\u062d \u0627\u0644\u0646\u0648\u0631",
         "\u0645\u0633\u0627\u0621", "\u0645\u0633\u0627\u0621 \u0627\u0644\u062e\u064a\u0631", "\u0645\u0633\u0627\u0621 \u0627\u0644\u0646\u0648\u0631",
-        "\u0627\u0644\u062d\u0645\u062f", "\u0627\u0644\u062d\u0645\u062f \u0644\u0644\u0647", "\u0625\u0646", "\u0625\u0646 \u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u062a\u0645\u0627\u0645", "\u0645\u0631\u062d\u0628\u0627"
+        "\u0627\u0644\u062d\u0645\u062f", "\u0627\u0644\u062d\u0645\u062f \u0644\u0644\u0647", "\u0644\u0644\u0647", "\u0625\u0646", "\u0625\u0646 \u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u062a\u0645\u0627\u0645", "\u0645\u0631\u062d\u0628\u0627",
+        "\u0627\u0644\u0633\u0644\u0627\u0645", "\u0639\u0644\u064a\u0643\u0645", "\u0648\u0631\u062d\u0645\u0629", "\u0648\u0628\u0631\u0643\u0627\u062a\u0647", "\u0623\u0647\u0644\u0627", "\u0648\u0633\u0647\u0644\u0627", "\u0628\u062e\u064a\u0631", "\u0643\u064a\u0641", "\u062d\u0627\u0644\u0643",
+        "\u0645\u0645\u0643\u0646", "\u0641\u0636\u0644\u0643", "\u0639\u0641\u0648\u0627", "\u0645\u0639\u0644\u0634", "\u0622\u0633\u0641", "\u0645\u0628\u0631\u0648\u0643", "\u0627\u0644\u064a\u0648\u0645", "\u0628\u0643\u0631\u0629", "\u0623\u0645\u0633",
+        "\u0627\u0644\u0646\u0647\u0627\u0631\u062f\u0629", "\u0627\u0644\u0628\u064a\u062a", "\u0627\u0644\u0634\u063a\u0644", "\u0627\u0644\u0639\u0645\u0644", "\u0627\u0644\u0648\u0642\u062a", "\u0627\u0644\u062f\u0646\u064a\u0627", "\u0627\u0644\u062d\u064a\u0627\u0629", "\u0627\u0644\u0646\u0627\u0633", "\u0635\u062f\u064a\u0642\u064a",
+        "\u064a\u0639\u0646\u064a", "\u0639\u0634\u0627\u0646", "\u0639\u0644\u0634\u0627\u0646", "\u0643\u0648\u064a\u0633", "\u062c\u0645\u064a\u0644", "\u0631\u0627\u0626\u0639", "\u0645\u0645\u062a\u0627\u0632", "\u0637\u064a\u0628", "\u062d\u0644\u0648"
     )
 
     /**
-     * Primary Suggestion Pipeline implementing the 4 layers:
-     *
-     * Layer 1: Much better word suggestions
-     *   Candidates scored with: frequency + prefix match + user history + keyboard proximity + edit distance
-     *   Typing "gover" prioritizes: "government", "govern", "governing"
-     *
-     * Layer 2: Real spelling correction
-     *   Keyboard-aware distance fuzzy search: "giod" -> "good", "becuase" -> "because",
-     *   "recieve" -> "receive", "goverment" -> "government", "definately" -> "definitely", "teh" -> "the"
-     *
-     * Layer 3: Much smarter next-word prediction
-     *   Uses last 2-3 words when available (e.g. "I am going" -> "to", "home", "there")
-     *
-     * Layer 4: Personal learning
-     *   UserHabitsManager dynamic learning of unigrams, bigrams, and trigrams.
+     * Unified Suggestion Pipeline:
+     * 1. Personal dictionary priority
+     * 2. Contractions & direct typo overrides
+     * 3. SymSpell + Spatial touch-coordinate decoding + prefix completions scored jointly
+     * 4. Missed-space compound word splitting (e.g. "iam" -> "I am", "thankyou" -> "thank you")
+     * 5. Multi-word n-gram next-word prediction + UserHabitsManager personalization
      */
     fun getContextualSuggestions(
         currentWord: String,
         previousWords: List<String>,
         isArabic: Boolean,
-        limit: Int = 3
+        limit: Int = 3,
+        touchPoints: List<SpatialDecoder.TouchPoint> = emptyList()
     ): List<SuggestionItem> {
         val result = mutableListOf<SuggestionItem>()
         val seenWords = HashSet<String>()
@@ -1376,7 +1391,7 @@ object Dictionary {
                 for (sw in selfMatches) {
                     val sKey = if (isArabic) normalizeArabic(sw) else sw.lowercase()
                     if (seenWords.add(sKey)) {
-                        wordCompletions.add(SuggestionItem(text = sw, isEmoji = false, isPrimary = true, isCorrection = false))
+                        wordCompletions.add(SuggestionItem(text = sw, isEmoji = false, isPrimary = false, isCorrection = false))
                     }
                 }
             }
@@ -1403,58 +1418,32 @@ object Dictionary {
                 }
             }
 
-            // 3. Layer 2: Spelling correction if word is NOT known in dictionary or user habits
-            val isKnown = isKnownWord(prefix, isArabic)
-            val hasValidPrefixMatch = isLoaded && run {
-                val keys = if (isArabic) arKeys else enKeys
-                val entries = if (isArabic) arEntries else enEntries
-                var idx = binarySearchStart(keys, query)
-                // Scan the alphabetically-contiguous block of matches (capped, cheap) and
-                // only count it as "clearly a word in progress" if one of them is common
-                // enough to be plausible \u2014 otherwise a single obscure long-tail dictionary
-                // entry (e.g. "cheka") would block a correction to a much more likely word
-                // (e.g. "check") that just isn't alphabetically adjacent to it.
-                var scanned = 0
-                var foundCommon = false
-                while (idx < keys.size && keys[idx].startsWith(query) && scanned < 50) {
-                    if (entries[idx].rank < 15000) {
-                        foundCommon = true
-                        break
-                    }
-                    idx++
-                    scanned++
-                }
-                foundCommon
-            }
-            if (!isKnown && !hasValidPrefixMatch && prefix.length >= 2) {
-                val typoCorrections = getTypoCorrections(prefix, isArabic, limit = 3)
-                for (fix in typoCorrections) {
-                    if (isMatchingLanguage(fix, isArabic)) {
-                        val fixKey = if (isArabic) normalizeArabic(fix) else fix.lowercase()
-                        if (seenWords.add(fixKey)) {
-                            wordCompletions.add(SuggestionItem(text = fix, isEmoji = false, isPrimary = false, isCorrection = false))
-                        }
-                    }
-                }
-            }
+            // 3. Unified Candidate Gathering (Prefixes + SymSpell Corrections + Missed-Space Splits)
+            data class ScoredCandidate(
+                val word: String,
+                val key: String,
+                val rank: Int,
+                val isPrefix: Boolean,
+                val editDist: Float,
+                val directScoreOverride: Float? = null
+            )
 
-            // 4. Candidate gathering for completions
-            class Candidate(val word: String, val key: String, val rank: Int)
-            val candidatePool = mutableListOf<Candidate>()
-            val poolKeys = HashSet<String>()
+            val candidatePool = ArrayList<ScoredCandidate>(64)
+            val poolKeys = HashSet<String>(64)
 
-            // A. User habits matching prefix (Layer 4 - Personal Learning)
+            // A. User habits matching prefix
             val learnedWords = UserHabitsManager.getLearnedCompletions(prefix, isArabic, limit = 6)
             for (lw in learnedWords) {
                 if (isMatchingLanguage(lw, isArabic)) {
                     val lKey = if (isArabic) normalizeArabic(lw) else lw.lowercase()
                     if (poolKeys.add(lKey)) {
-                        candidatePool.add(Candidate(lw, lKey, rank = 10))
+                        candidatePool.add(ScoredCandidate(lw, lKey, rank = 10, isPrefix = true, editDist = 0f))
                     }
                 }
             }
 
             // B. Dictionary prefix search (binary search start)
+            var bestPrefixRank = Int.MAX_VALUE
             if (isLoaded) {
                 val keys = if (isArabic) arKeys else enKeys
                 val entries = if (isArabic) arEntries else enEntries
@@ -1467,63 +1456,107 @@ object Dictionary {
                     val k = keys[idx]
                     if (!k.startsWith(query)) break
                     val entry = entries[idx]
+                    if (entry.rank < bestPrefixRank) bestPrefixRank = entry.rank
                     if (isMatchingLanguage(entry.word, isArabic) && poolKeys.add(entry.key)) {
-                        candidatePool.add(Candidate(entry.word, entry.key, entry.rank))
+                        candidatePool.add(ScoredCandidate(entry.word, entry.key, entry.rank, isPrefix = true, editDist = 0f))
                     }
                     idx++
                     scanned++
                 }
             }
 
-            // C. Built-in core words
+            // C. Built-in core words matching prefix
             val builtInList = if (isArabic) builtInArabicWords else builtInEnglishWords
             for (bw in builtInList) {
                 val bKey = if (isArabic) normalizeArabic(bw) else bw.lowercase()
                 if (bKey.startsWith(query) && isMatchingLanguage(bw, isArabic) && poolKeys.add(bKey)) {
-                    candidatePool.add(Candidate(bw, bKey, rank = 150))
+                    bestPrefixRank = min(bestPrefixRank, 150)
+                    candidatePool.add(ScoredCandidate(bw, bKey, rank = 150, isPrefix = true, editDist = 0f))
                 }
             }
 
-            // 5. Layer 1: Unified scoring formula:
-            val scoredList = mutableListOf<Pair<Candidate, Float>>()
+            // D. SymSpell + Spatial Touch-Coordinate Typo Candidates
+            // Trigger whenever prefix isn't a common word or has only obscure matches (rank > 12000)
+            val symSpell = getSymSpell(isArabic)
+            val selfRank = symSpell.getBestRank(query)
+            val isCommonWordOrPrefix = (selfRank != null && selfRank < 12000) || bestPrefixRank < 12000
+            if (prefix.length >= 2 && !isCommonWordOrPrefix) {
+                val symHits = symSpell.lookupCandidates(query, maxCandidates = 48)
+                val maxAllowedDist = if (query.length <= 4) 1.65f else 2.65f
+                val maxLenDiff = if (query.length <= 4) 1 else 3
+                for (hit in symHits) {
+                    if (kotlin.math.abs(hit.key.length - query.length) > maxLenDiff) continue
+                    if (poolKeys.contains(hit.key)) continue
+                    val dist = SpatialDecoder.spatialDistance(query, hit.key, isArabic, touchPoints)
+                    if (dist <= maxAllowedDist && poolKeys.add(hit.key)) {
+                        candidatePool.add(ScoredCandidate(hit.word, hit.key, hit.rank, isPrefix = false, editDist = dist))
+                    }
+                }
+
+                // Also evaluate user's top learned words for typo recovery
+                val topUser = UserHabitsManager.getTopLearnedWords(isArabic, limit = 50)
+                topUser.forEachIndexed { uIdx, uWord ->
+                    val uKey = if (isArabic) normalizeArabic(uWord) else uWord.lowercase()
+                    if (isMatchingLanguage(uWord, isArabic) && kotlin.math.abs(uKey.length - query.length) <= maxLenDiff && !poolKeys.contains(uKey)) {
+                        val dist = SpatialDecoder.spatialDistance(query, uKey, isArabic, touchPoints)
+                        if (dist <= maxAllowedDist && poolKeys.add(uKey)) {
+                            candidatePool.add(ScoredCandidate(uWord, uKey, rank = 40 + uIdx * 5, isPrefix = false, editDist = dist))
+                        }
+                    }
+                }
+            }
+
+            // E. Missed-Space Compound Word Splits (e.g. "iam" -> "I am", "thankyou" -> "thank you")
+            if (query.length >= 3 && !isCommonWordOrPrefix) {
+                val splits = symSpell.findBestSplits(
+                    query = query,
+                    isArabic = isArabic,
+                    maxRankThreshold = 12000,
+                    bigramBonusProvider = { l, r -> bigramScoreBetween(l, r, isArabic) }
+                )
+                for (split in splits.take(2)) {
+                    val phrase = "${split.leftWord} ${split.rightWord}"
+                    val phraseKey = if (isArabic) normalizeArabic(phrase) else phrase.lowercase()
+                    if (isMatchingLanguage(phrase, isArabic) && poolKeys.add(phraseKey)) {
+                        candidatePool.add(
+                            ScoredCandidate(
+                                word = phrase,
+                                key = phraseKey,
+                                rank = min(split.leftRank, split.rightRank),
+                                isPrefix = false,
+                                editDist = 0.5f,
+                                directScoreOverride = split.score
+                            )
+                        )
+                    }
+                }
+            }
+
+            // 4. Unified Joint Probabilistic Scoring
             val p1 = previousWords.getOrNull(0)?.trim()?.lowercase() ?: ""
             val p2 = previousWords.getOrNull(1)?.trim()?.lowercase() ?: ""
+            val scoredList = ArrayList<Pair<ScoredCandidate, Float>>(candidatePool.size)
 
             for (cand in candidatePool) {
-                val candKey = cand.key
-                val candWord = cand.word
-                val rank = cand.rank
+                val score = cand.directScoreOverride ?: run {
+                    val userFreq = UserHabitsManager.getWordFrequency(cand.word)
+                    val biCount = if (p1.isNotEmpty()) UserHabitsManager.getBigramScore(p1, cand.word) else 0
+                    val triCount = if (p1.isNotEmpty() && p2.isNotEmpty()) UserHabitsManager.getTrigramScore(p2, p1, cand.word) else 0
+                    val assetPos = assetNextWordPosition(p1, p2, cand.key, isArabic)
 
-                val freqScore = 10500f / (1f + rank / 3000f)
-
-                var prefixScore = 3000f
-                if (candKey == query) {
-                    prefixScore += 5000f
-                } else {
-                    val lenDiff = candKey.length - query.length
-                    prefixScore -= (lenDiff * 32f)
+                    SpatialDecoder.scoreCandidate(
+                        query = query,
+                        candidateKey = cand.key,
+                        rank = cand.rank,
+                        isExactOrPrefix = cand.isPrefix,
+                        editDistance = cand.editDist,
+                        userFreq = userFreq,
+                        bigramCount = biCount,
+                        trigramCount = triCount,
+                        assetNextWordPos = assetPos
+                    )
                 }
-
-                val userFreq = UserHabitsManager.getWordFrequency(candWord)
-                val userScore = userFreq * 850f
-
-                var contextScore = 0f
-                if (p1.isNotEmpty()) {
-                    val biCount = UserHabitsManager.getBigramScore(p1, candWord)
-                    if (biCount > 0) contextScore += (biCount * 900f + 1500f)
-
-                    if (p2.isNotEmpty()) {
-                        val triCount = UserHabitsManager.getTrigramScore(p2, p1, candWord)
-                        if (triCount > 0) contextScore += (triCount * 1400f + 3000f)
-                    }
-
-                    if (nextWordsMap[p1]?.contains(candKey) == true || builtInNextWords[p1]?.contains(candKey) == true) {
-                        contextScore += 900f
-                    }
-                }
-
-                val totalScore = prefixScore + freqScore + userScore + contextScore
-                scoredList.add(cand to totalScore)
+                scoredList.add(cand to score)
             }
 
             scoredList.sortByDescending { it.second }
@@ -1535,8 +1568,8 @@ object Dictionary {
                 }
             }
 
-            // 6. Morphological extensions if prefix is a known word
-            if (isKnown) {
+            // 5. Morphological extensions if prefix is a known word
+            if (isKnownWord(prefix, isArabic)) {
                 val morphForms = getMorphologicalForms(prefix, isArabic)
                 for (form in morphForms) {
                     if (isKnownWord(form, isArabic) && isMatchingLanguage(form, isArabic)) {
@@ -1556,7 +1589,7 @@ object Dictionary {
                 }
             }
 
-            // If still less than limit, backfill with matching top words
+            // Backfill if fewer than limit
             if (result.size < limit) {
                 for (fw in topWords(isArabic, limit = limit)) {
                     if (result.size >= limit) break
@@ -1567,7 +1600,7 @@ object Dictionary {
             }
 
         } else if (previousWords.isNotEmpty()) {
-            // Layer 3: Next-word prediction using previous words
+            // Next-word prediction using previous words
             val nextWords = getNextWords(previousWords, isArabic, limit = limit)
             for (nw in nextWords) {
                 if (result.size >= limit) break
@@ -1635,12 +1668,21 @@ object Dictionary {
 
     fun getContextualSuggestions(
         currentWord: String,
+        previousWords: List<String>,
+        isArabic: Boolean,
+        limit: Int = 3
+    ): List<SuggestionItem> {
+        return getContextualSuggestions(currentWord, previousWords, isArabic, limit, emptyList())
+    }
+
+    fun getContextualSuggestions(
+        currentWord: String,
         previousWord: String,
         isArabic: Boolean,
         limit: Int = 3
     ): List<SuggestionItem> {
         val list = if (previousWord.isNotBlank()) listOf(previousWord.trim()) else emptyList()
-        return getContextualSuggestions(currentWord, list, isArabic, limit)
+        return getContextualSuggestions(currentWord, list, isArabic, limit, emptyList())
     }
 
     /**
@@ -1652,10 +1694,24 @@ object Dictionary {
     }
 
     /**
-     * Records a word typed or chosen by the user for personalized learning (Layer 4).
+     * Records a word (or multi-word phrase from missed-space splitting) typed or chosen by the user.
      */
     fun recordUsedWord(word: String, prevWord: String? = null, prevPrevWord: String? = null) {
         val trimmed = word.trim()
+        if (trimmed.isEmpty()) return
+
+        if (trimmed.contains(' ')) {
+            val parts = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            var p2 = prevPrevWord
+            var p1 = prevWord
+            for (part in parts) {
+                recordUsedWord(part, p1, p2)
+                p2 = p1
+                p1 = part
+            }
+            return
+        }
+
         if (trimmed.length >= 2) {
             UserHabitsManager.recordWord(trimmed, prevWord, prevPrevWord)
             synchronized(recentUserWords) {

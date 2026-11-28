@@ -1,0 +1,509 @@
+package com.example.customkeyboard
+
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import androidx.core.content.ContextCompat
+
+/**
+ * Resolves PixelBoard-inspired Material 3 Expressive themes, dynamic Android 12+ Monet
+ * wallpaper palettes, keycap shapes, and layout style metrics.
+ */
+object KeyboardThemeManager {
+
+    const val THEME_SYSTEM = "system"
+    const val THEME_LIGHT = "light"
+    const val THEME_DARK = "dark"
+    const val THEME_MATERIAL_YOU = "material_you"
+    const val THEME_PIXEL_EXPRESSIVE = "pixel_expressive"
+    const val THEME_PITCH_BLACK = "pitch_black"
+    const val THEME_LIQUID_GLASS = "liquid_glass"
+
+    const val SHAPE_ROUNDED = "rounded"
+    const val SHAPE_EXPRESSIVE_PILL = "expressive_pill"
+    const val SHAPE_SHARP = "sharp"
+
+    const val LAYOUT_CLASSIC = "classic"
+    const val LAYOUT_PIXEL_EXPRESSIVE = "pixel_expressive"
+
+    data class ThemePalette(
+        val isDark: Boolean,
+        val keyboardBg: Int,
+        val keyBg: Int,
+        val keyStroke: Int?,
+        val specialKeyBg: Int,
+        val spacebarBg: Int,
+        val pressBg: Int,
+        val textPrimary: Int,
+        val textSecondary: Int,
+        val accentBg: Int,
+        val accentText: Int,
+        val shiftActiveBg: Int,
+        val shiftActiveIcon: Int,
+        val suggestionChipBg: Int,
+        val suggestionPrimaryBg: Int,
+        val suggestionPrimaryText: Int,
+        val dividerColor: Int,
+        val popupBg: Int,
+        val popupStroke: Int?,
+        val popupText: Int,
+        val popupAccentBg: Int,
+        val popupAccentText: Int,
+        val popupDots: Int
+    )
+
+    data class MonetSystemColors(
+        val neutral1_0: Int,
+        val neutral1_50: Int,
+        val neutral1_100: Int,
+        val neutral1_600: Int,
+        val neutral1_800: Int,
+        val neutral1_900: Int,
+        val neutral2_50: Int,
+        val neutral2_100: Int,
+        val neutral2_200: Int,
+        val neutral2_700: Int,
+        val neutral2_800: Int,
+        val neutral2_900: Int,
+        val accent1_100: Int,
+        val accent1_200: Int,
+        val accent1_600: Int,
+        val accent1_700: Int,
+        val accent1_900: Int,
+        val accent2_50: Int,
+        val accent2_100: Int,
+        val accent2_700: Int,
+        val accent2_800: Int,
+        val accent2_900: Int
+    )
+
+    fun isSystemDark(context: Context): Boolean {
+        return (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+    }
+
+    fun isThemeDark(themeMode: String, systemDark: Boolean): Boolean {
+        return when (themeMode) {
+            THEME_PITCH_BLACK, THEME_DARK, THEME_LIQUID_GLASS -> true
+            THEME_LIGHT -> false
+            THEME_SYSTEM, THEME_MATERIAL_YOU, THEME_PIXEL_EXPRESSIVE -> systemDark
+            else -> true
+        }
+    }
+
+    fun resolvePalette(context: Context, themeMode: String): ThemePalette {
+        val systemDark = isSystemDark(context)
+        val monet = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try {
+                MonetSystemColors(
+                    neutral1_0 = ContextCompat.getColor(context, android.R.color.system_neutral1_0),
+                    neutral1_50 = ContextCompat.getColor(context, android.R.color.system_neutral1_50),
+                    neutral1_100 = ContextCompat.getColor(context, android.R.color.system_neutral1_100),
+                    neutral1_600 = ContextCompat.getColor(context, android.R.color.system_neutral1_600),
+                    neutral1_800 = ContextCompat.getColor(context, android.R.color.system_neutral1_800),
+                    neutral1_900 = ContextCompat.getColor(context, android.R.color.system_neutral1_900),
+                    neutral2_50 = ContextCompat.getColor(context, android.R.color.system_neutral2_50),
+                    neutral2_100 = ContextCompat.getColor(context, android.R.color.system_neutral2_100),
+                    neutral2_200 = ContextCompat.getColor(context, android.R.color.system_neutral2_200),
+                    neutral2_700 = ContextCompat.getColor(context, android.R.color.system_neutral2_700),
+                    neutral2_800 = ContextCompat.getColor(context, android.R.color.system_neutral2_800),
+                    neutral2_900 = ContextCompat.getColor(context, android.R.color.system_neutral2_900),
+                    accent1_100 = ContextCompat.getColor(context, android.R.color.system_accent1_100),
+                    accent1_200 = ContextCompat.getColor(context, android.R.color.system_accent1_200),
+                    accent1_600 = ContextCompat.getColor(context, android.R.color.system_accent1_600),
+                    accent1_700 = ContextCompat.getColor(context, android.R.color.system_accent1_700),
+                    accent1_900 = ContextCompat.getColor(context, android.R.color.system_accent1_900),
+                    accent2_50 = ContextCompat.getColor(context, android.R.color.system_accent2_50),
+                    accent2_100 = ContextCompat.getColor(context, android.R.color.system_accent2_100),
+                    accent2_700 = ContextCompat.getColor(context, android.R.color.system_accent2_700),
+                    accent2_800 = ContextCompat.getColor(context, android.R.color.system_accent2_800),
+                    accent2_900 = ContextCompat.getColor(context, android.R.color.system_accent2_900)
+                )
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            null
+        }
+        return resolvePalettePure(themeMode, systemDark, monet)
+    }
+
+    /**
+     * Pure palette resolver without Context dependencies for unit tests and consistent theming.
+     */
+    fun resolvePalettePure(
+        themeMode: String,
+        systemDark: Boolean,
+        monet: MonetSystemColors? = null
+    ): ThemePalette {
+        val effectiveTheme = if (themeMode == THEME_SYSTEM) {
+            if (systemDark) THEME_DARK else THEME_LIGHT
+        } else {
+            themeMode
+        }
+
+        return when (effectiveTheme) {
+            THEME_PITCH_BLACK -> ThemePalette(
+                isDark = true,
+                keyboardBg = 0xFF000000.toInt(),
+                keyBg = 0xFF141414.toInt(),
+                keyStroke = 0xFF262626.toInt(),
+                specialKeyBg = 0xFF212121.toInt(),
+                spacebarBg = 0xFF1A1A1A.toInt(),
+                pressBg = 0xFF363636.toInt(),
+                textPrimary = 0xFFFFFFFF.toInt(),
+                textSecondary = 0xFF9E9E9E.toInt(),
+                accentBg = 0xFF5A95FF.toInt(),
+                accentText = 0xFFFFFFFF.toInt(),
+                shiftActiveBg = 0x465A95FF,
+                shiftActiveIcon = 0xFF5A95FF.toInt(),
+                suggestionChipBg = 0xFF171717.toInt(),
+                suggestionPrimaryBg = 0xFF1D2D4D.toInt(),
+                suggestionPrimaryText = 0xFFD3E3FD.toInt(),
+                dividerColor = 0x2DFFFFFF,
+                popupBg = 0xFF262626.toInt(),
+                popupStroke = 0xFF383838.toInt(),
+                popupText = 0xFFFFFFFF.toInt(),
+                popupAccentBg = 0xFF5A95FF.toInt(),
+                popupAccentText = 0xFFFFFFFF.toInt(),
+                popupDots = 0xFF9E9E9E.toInt()
+            )
+
+            THEME_LIGHT -> ThemePalette(
+                isDark = false,
+                keyboardBg = 0xFFE9EAED.toInt(),
+                keyBg = 0xFFFFFFFF.toInt(),
+                keyStroke = 0xFFD5D8DF.toInt(),
+                specialKeyBg = 0xFFDFE0E6.toInt(),
+                spacebarBg = 0xFFFFFFFF.toInt(),
+                pressBg = 0xFFD2D5DC.toInt(),
+                textPrimary = 0xFF1F1F1F.toInt(),
+                textSecondary = 0xFF6B7075.toInt(),
+                accentBg = 0xFFA8C7FA.toInt(),
+                accentText = 0xFF041E49.toInt(),
+                shiftActiveBg = 0x46A8C7FA,
+                shiftActiveIcon = 0xFF0B57D0.toInt(),
+                suggestionChipBg = 0xFFF7F8FA.toInt(),
+                suggestionPrimaryBg = 0xFFD3E3FD.toInt(),
+                suggestionPrimaryText = 0xFF041E49.toInt(),
+                dividerColor = 0x23000000,
+                popupBg = 0xFFFFFFFF.toInt(),
+                popupStroke = 0xFFDADCE0.toInt(),
+                popupText = 0xFF1F1F1F.toInt(),
+                popupAccentBg = 0xFFD3E3FD.toInt(),
+                popupAccentText = 0xFF041E49.toInt(),
+                popupDots = 0xFF757575.toInt()
+            )
+
+            THEME_LIQUID_GLASS -> ThemePalette(
+                isDark = true,
+                keyboardBg = 0xFF121721.toInt(),
+                keyBg = 0xFF242C3C.toInt(),
+                keyStroke = 0xFF3D4B63.toInt(),
+                specialKeyBg = 0xFF1B2230.toInt(),
+                spacebarBg = 0xFF283244.toInt(),
+                pressBg = 0xFF39465E.toInt(),
+                textPrimary = 0xFFF4F7FC.toInt(),
+                textSecondary = 0xFF90A0B8.toInt(),
+                accentBg = 0xFF0A84FF.toInt(),
+                accentText = 0xFFFFFFFF.toInt(),
+                shiftActiveBg = 0xFF1F3C63.toInt(),
+                shiftActiveIcon = 0xFF64D2FF.toInt(),
+                suggestionChipBg = 0xFF1E2636.toInt(),
+                suggestionPrimaryBg = 0xFF194270.toInt(),
+                suggestionPrimaryText = 0xFFE6F2FF.toInt(),
+                dividerColor = 0x336482AD,
+                popupBg = 0xFF2A3447.toInt(),
+                popupStroke = 0xFF4C5E7D.toInt(),
+                popupText = 0xFFF4F7FC.toInt(),
+                popupAccentBg = 0xFF0A84FF.toInt(),
+                popupAccentText = 0xFFFFFFFF.toInt(),
+                popupDots = 0xFF9FB0C9.toInt()
+            )
+
+            THEME_MATERIAL_YOU -> {
+                if (monet != null) {
+                    if (systemDark) {
+                        ThemePalette(
+                            isDark = true,
+                            keyboardBg = monet.neutral2_900,
+                            keyBg = monet.neutral1_800,
+                            keyStroke = blendWithAlpha(monet.neutral2_200, 0x28),
+                            specialKeyBg = monet.neutral2_800,
+                            spacebarBg = monet.neutral1_800,
+                            pressBg = monet.neutral1_600,
+                            textPrimary = monet.neutral1_50,
+                            textSecondary = monet.neutral2_200,
+                            accentBg = monet.accent1_200,
+                            accentText = monet.accent1_900,
+                            shiftActiveBg = monet.accent1_700,
+                            shiftActiveIcon = monet.accent1_100,
+                            suggestionChipBg = monet.neutral2_800,
+                            suggestionPrimaryBg = monet.accent1_700,
+                            suggestionPrimaryText = monet.accent1_100,
+                            dividerColor = blendWithAlpha(monet.neutral1_100, 0x2D),
+                            popupBg = monet.neutral2_700,
+                            popupStroke = blendWithAlpha(monet.neutral1_100, 0x30),
+                            popupText = monet.neutral1_50,
+                            popupAccentBg = monet.accent1_200,
+                            popupAccentText = monet.accent1_900,
+                            popupDots = monet.neutral2_200
+                        )
+                    } else {
+                        ThemePalette(
+                            isDark = false,
+                            keyboardBg = monet.neutral2_100,
+                            keyBg = monet.neutral1_0,
+                            keyStroke = blendWithAlpha(monet.neutral2_700, 0x26),
+                            specialKeyBg = monet.accent2_100,
+                            spacebarBg = monet.neutral1_0,
+                            pressBg = monet.neutral2_200,
+                            textPrimary = monet.neutral1_900,
+                            textSecondary = monet.neutral2_700,
+                            accentBg = monet.accent1_600,
+                            accentText = monet.neutral1_0,
+                            shiftActiveBg = monet.accent1_100,
+                            shiftActiveIcon = monet.accent1_900,
+                            suggestionChipBg = monet.neutral1_0,
+                            suggestionPrimaryBg = monet.accent1_100,
+                            suggestionPrimaryText = monet.accent1_900,
+                            dividerColor = blendWithAlpha(monet.neutral1_900, 0x22),
+                            popupBg = monet.neutral1_0,
+                            popupStroke = blendWithAlpha(monet.neutral2_700, 0x30),
+                            popupText = monet.neutral1_900,
+                            popupAccentBg = monet.accent1_100,
+                            popupAccentText = monet.accent1_900,
+                            popupDots = monet.neutral2_700
+                        )
+                    }
+                } else {
+                    if (systemDark) {
+                        ThemePalette(
+                            isDark = true,
+                            keyboardBg = 0xFF1F2329.toInt(),
+                            keyBg = 0xFF333842.toInt(),
+                            keyStroke = 0xFF444A57.toInt(),
+                            specialKeyBg = 0xFF282D36.toInt(),
+                            spacebarBg = 0xFF333842.toInt(),
+                            pressBg = 0xFF474E5C.toInt(),
+                            textPrimary = 0xFFF2F4F8.toInt(),
+                            textSecondary = 0xFFA5AEBC.toInt(),
+                            accentBg = 0xFFA8C7FA.toInt(),
+                            accentText = 0xFF041E49.toInt(),
+                            shiftActiveBg = 0xFF284266.toInt(),
+                            shiftActiveIcon = 0xFFD3E3FD.toInt(),
+                            suggestionChipBg = 0xFF2B303A.toInt(),
+                            suggestionPrimaryBg = 0xFF284266.toInt(),
+                            suggestionPrimaryText = 0xFFD3E3FD.toInt(),
+                            dividerColor = 0x2DFFFFFF,
+                            popupBg = 0xFF3A404D.toInt(),
+                            popupStroke = 0xFF4D5566.toInt(),
+                            popupText = 0xFFF2F4F8.toInt(),
+                            popupAccentBg = 0xFFA8C7FA.toInt(),
+                            popupAccentText = 0xFF041E49.toInt(),
+                            popupDots = 0xFFA5AEBC.toInt()
+                        )
+                    } else {
+                        ThemePalette(
+                            isDark = false,
+                            keyboardBg = 0xFFE5EAF2.toInt(),
+                            keyBg = 0xFFFFFFFF.toInt(),
+                            keyStroke = 0xFFCDD5E3.toInt(),
+                            specialKeyBg = 0xFFD5DFED.toInt(),
+                            spacebarBg = 0xFFFFFFFF.toInt(),
+                            pressBg = 0xFFC5D0E0.toInt(),
+                            textPrimary = 0xFF191D24.toInt(),
+                            textSecondary = 0xFF596373.toInt(),
+                            accentBg = 0xFF0B57D0.toInt(),
+                            accentText = 0xFFFFFFFF.toInt(),
+                            shiftActiveBg = 0xFFD3E3FD.toInt(),
+                            shiftActiveIcon = 0xFF041E49.toInt(),
+                            suggestionChipBg = 0xFFF7F9FC.toInt(),
+                            suggestionPrimaryBg = 0xFFD3E3FD.toInt(),
+                            suggestionPrimaryText = 0xFF041E49.toInt(),
+                            dividerColor = 0x24000000,
+                            popupBg = 0xFFFFFFFF.toInt(),
+                            popupStroke = 0xFFCCD4E0.toInt(),
+                            popupText = 0xFF191D24.toInt(),
+                            popupAccentBg = 0xFFD3E3FD.toInt(),
+                            popupAccentText = 0xFF041E49.toInt(),
+                            popupDots = 0xFF596373.toInt()
+                        )
+                    }
+                }
+            }
+
+            THEME_PIXEL_EXPRESSIVE -> {
+                if (monet != null) {
+                    if (systemDark) {
+                        ThemePalette(
+                            isDark = true,
+                            keyboardBg = monet.accent2_900,
+                            keyBg = monet.neutral2_800,
+                            keyStroke = blendWithAlpha(monet.accent1_100, 0x2E),
+                            specialKeyBg = monet.accent2_800,
+                            spacebarBg = monet.neutral1_800,
+                            pressBg = monet.accent2_700,
+                            textPrimary = monet.neutral1_50,
+                            textSecondary = monet.neutral2_200,
+                            accentBg = monet.accent1_200,
+                            accentText = monet.accent1_900,
+                            shiftActiveBg = monet.accent1_700,
+                            shiftActiveIcon = monet.accent1_100,
+                            suggestionChipBg = monet.neutral2_800,
+                            suggestionPrimaryBg = monet.accent1_700,
+                            suggestionPrimaryText = monet.accent1_100,
+                            dividerColor = blendWithAlpha(monet.accent1_100, 0x28),
+                            popupBg = monet.accent2_700,
+                            popupStroke = blendWithAlpha(monet.accent1_200, 0x45),
+                            popupText = monet.neutral1_50,
+                            popupAccentBg = monet.accent1_200,
+                            popupAccentText = monet.accent1_900,
+                            popupDots = monet.neutral2_200
+                        )
+                    } else {
+                        ThemePalette(
+                            isDark = false,
+                            keyboardBg = monet.accent2_50,
+                            keyBg = monet.neutral1_0,
+                            keyStroke = blendWithAlpha(monet.accent2_700, 0x28),
+                            specialKeyBg = monet.accent1_100,
+                            spacebarBg = monet.neutral1_0,
+                            pressBg = monet.accent2_100,
+                            textPrimary = monet.neutral1_900,
+                            textSecondary = monet.neutral2_700,
+                            accentBg = monet.accent1_600,
+                            accentText = monet.neutral1_0,
+                            shiftActiveBg = monet.accent1_200,
+                            shiftActiveIcon = monet.accent1_900,
+                            suggestionChipBg = monet.neutral1_0,
+                            suggestionPrimaryBg = monet.accent1_100,
+                            suggestionPrimaryText = monet.accent1_900,
+                            dividerColor = blendWithAlpha(monet.accent2_700, 0x24),
+                            popupBg = monet.neutral1_0,
+                            popupStroke = blendWithAlpha(monet.accent2_700, 0x38),
+                            popupText = monet.neutral1_900,
+                            popupAccentBg = monet.accent1_600,
+                            popupAccentText = monet.neutral1_0,
+                            popupDots = monet.neutral2_700
+                        )
+                    }
+                } else {
+                    if (systemDark) {
+                        ThemePalette(
+                            isDark = true,
+                            keyboardBg = 0xFF141821.toInt(),
+                            keyBg = 0xFF282F3D.toInt(),
+                            keyStroke = 0xFF3A4458.toInt(),
+                            specialKeyBg = 0xFF1E2636.toInt(),
+                            spacebarBg = 0xFF2D3545.toInt(),
+                            pressBg = 0xFF3D485E.toInt(),
+                            textPrimary = 0xFFF1F5FC.toInt(),
+                            textSecondary = 0xFF9AA7BD.toInt(),
+                            accentBg = 0xFFA8C7FA.toInt(),
+                            accentText = 0xFF041E49.toInt(),
+                            shiftActiveBg = 0xFF004A77.toInt(),
+                            shiftActiveIcon = 0xFFC2E7FF.toInt(),
+                            suggestionChipBg = 0xFF212836.toInt(),
+                            suggestionPrimaryBg = 0xFF004A77.toInt(),
+                            suggestionPrimaryText = 0xFFC2E7FF.toInt(),
+                            dividerColor = 0x2DA8C7FA,
+                            popupBg = 0xFF2E3748.toInt(),
+                            popupStroke = 0xFF4A5975.toInt(),
+                            popupText = 0xFFF1F5FC.toInt(),
+                            popupAccentBg = 0xFFA8C7FA.toInt(),
+                            popupAccentText = 0xFF041E49.toInt(),
+                            popupDots = 0xFF9AA7BD.toInt()
+                        )
+                    } else {
+                        ThemePalette(
+                            isDark = false,
+                            keyboardBg = 0xFFECF1F9.toInt(),
+                            keyBg = 0xFFFFFFFF.toInt(),
+                            keyStroke = 0xFFD0DAEA.toInt(),
+                            specialKeyBg = 0xFFD3E3FD.toInt(),
+                            spacebarBg = 0xFFFFFFFF.toInt(),
+                            pressBg = 0xFFC2D5F5.toInt(),
+                            textPrimary = 0xFF151B26.toInt(),
+                            textSecondary = 0xFF525E73.toInt(),
+                            accentBg = 0xFF0B57D0.toInt(),
+                            accentText = 0xFFFFFFFF.toInt(),
+                            shiftActiveBg = 0xFFA8C7FA.toInt(),
+                            shiftActiveIcon = 0xFF041E49.toInt(),
+                            suggestionChipBg = 0xFFFFFFFF.toInt(),
+                            suggestionPrimaryBg = 0xFFD3E3FD.toInt(),
+                            suggestionPrimaryText = 0xFF041E49.toInt(),
+                            dividerColor = 0x240B57D0,
+                            popupBg = 0xFFFFFFFF.toInt(),
+                            popupStroke = 0xFFC7D3E6.toInt(),
+                            popupText = 0xFF151B26.toInt(),
+                            popupAccentBg = 0xFF0B57D0.toInt(),
+                            popupAccentText = 0xFFFFFFFF.toInt(),
+                            popupDots = 0xFF525E73.toInt()
+                        )
+                    }
+                }
+            }
+
+            // Default THEME_DARK: preserves exact original dark aesthetic
+            else -> ThemePalette(
+                isDark = true,
+                keyboardBg = 0xFF1E1F21.toInt(),
+                keyBg = 0xFF38393B.toInt(),
+                keyStroke = 0xFF47494D.toInt(),
+                specialKeyBg = 0xFF38393B.toInt(),
+                spacebarBg = 0xFF38393B.toInt(),
+                pressBg = 0xFF4D4E52.toInt(),
+                textPrimary = 0xFFFFFFFF.toInt(),
+                textSecondary = 0xFF9AA0A6.toInt(),
+                accentBg = 0xFFA8C7FA.toInt(),
+                accentText = 0xFF041E49.toInt(),
+                shiftActiveBg = 0x46A8C7FA,
+                shiftActiveIcon = 0xFFA8C7FA.toInt(),
+                suggestionChipBg = 0xFF2B2D30.toInt(),
+                suggestionPrimaryBg = 0xFF2B4266.toInt(),
+                suggestionPrimaryText = 0xFFD3E3FD.toInt(),
+                dividerColor = 0x2DFFFFFF,
+                popupBg = 0xFF32353A.toInt(),
+                popupStroke = null,
+                popupText = 0xFFFFFFFF.toInt(),
+                popupAccentBg = 0xFFA8C7FA.toInt(),
+                popupAccentText = 0xFF041E49.toInt(),
+                popupDots = 0xFFB0B0B0.toInt()
+            )
+        }
+    }
+
+    fun getKeyRadiusDp(themeMode: String, keyShape: String): Int {
+        return when (keyShape) {
+            SHAPE_EXPRESSIVE_PILL -> 16
+            SHAPE_SHARP -> 4
+            else -> when (themeMode) {
+                THEME_LIQUID_GLASS -> 6
+                THEME_MATERIAL_YOU, THEME_PIXEL_EXPRESSIVE -> 9
+                else -> 8
+            }
+        }
+    }
+
+    fun getSpecialKeyRadiusDp(themeMode: String, keyShape: String): Int {
+        return when (keyShape) {
+            SHAPE_EXPRESSIVE_PILL -> 24
+            SHAPE_SHARP -> 5
+            else -> getKeyRadiusDp(themeMode, keyShape)
+        }
+    }
+
+    fun shouldShowKeyStroke(themeMode: String, showKeyBorders: Boolean, isDark: Boolean = true): Boolean {
+        if (!showKeyBorders) return false
+        return !isDark ||
+            themeMode == THEME_LIGHT ||
+            themeMode == THEME_LIQUID_GLASS ||
+            themeMode == THEME_MATERIAL_YOU ||
+            themeMode == THEME_PIXEL_EXPRESSIVE
+    }
+
+    private fun blendWithAlpha(color: Int, alpha: Int): Int {
+        return (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
+    }
+}

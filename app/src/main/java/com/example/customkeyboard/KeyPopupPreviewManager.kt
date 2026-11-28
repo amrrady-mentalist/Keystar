@@ -166,33 +166,15 @@ class KeyPopupPreviewManager(
     }
 
     private fun getColors(): PopupColors {
-        val theme = getThemeMode()
-        return when (theme) {
-            "light" -> PopupColors(
-                bubbleBg = Color.parseColor("#FFFFFF"),
-                bubbleStroke = Color.parseColor("#E0E0E0"),
-                textColor = Color.parseColor("#1F1F1F"),
-                accentBadge = Color.parseColor("#D3E3FD"),
-                accentText = Color.parseColor("#041E49"),
-                dotsColor = Color.parseColor("#757575")
-            )
-            "pitch_black" -> PopupColors(
-                bubbleBg = Color.parseColor("#262626"),
-                bubbleStroke = null,
-                textColor = Color.parseColor("#FFFFFF"),
-                accentBadge = Color.parseColor("#5A95FF"),
-                accentText = Color.parseColor("#FFFFFF"),
-                dotsColor = Color.parseColor("#9E9E9E")
-            )
-            else -> PopupColors(
-                bubbleBg = Color.parseColor("#32353A"),
-                bubbleStroke = null,
-                textColor = Color.parseColor("#FFFFFF"),
-                accentBadge = Color.parseColor("#A8C7FA"),
-                accentText = Color.parseColor("#041E49"),
-                dotsColor = Color.parseColor("#B0B0B0")
-            )
-        }
+        val palette = KeyboardThemeManager.resolvePalette(context, getThemeMode())
+        return PopupColors(
+            bubbleBg = palette.popupBg,
+            bubbleStroke = palette.popupStroke,
+            textColor = palette.popupText,
+            accentBadge = palette.popupAccentBg,
+            accentText = palette.popupAccentText,
+            dotsColor = palette.popupDots
+        )
     }
 
     private data class PopupColors(
