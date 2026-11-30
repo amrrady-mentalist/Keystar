@@ -18,6 +18,13 @@ object KeyboardThemeManager {
     const val THEME_PIXEL_EXPRESSIVE = "pixel_expressive"
     const val THEME_PITCH_BLACK = "pitch_black"
     const val THEME_LIQUID_GLASS = "liquid_glass"
+    const val THEME_CUSTOM = "custom"
+
+    // Preference keys for the dedicated Theme page (single source of truth:
+    // CustomKeyboardService references these constants, it does not redefine
+    // the key strings).
+    const val PREF_CUSTOM_THEME_COLOR = "custom_theme_color"
+    const val PREF_KEYBOARD_OPACITY = "keyboard_opacity_percent"
 
     const val SHAPE_ROUNDED = "rounded"
     const val SHAPE_EXPRESSIVE_PILL = "expressive_pill"
@@ -505,5 +512,112 @@ object KeyboardThemeManager {
 
     private fun blendWithAlpha(color: Int, alpha: Int): Int {
         return (alpha.coerceIn(0, 255) shl 24) or (color and 0x00FFFFFF)
+    }
+
+    /**
+     * Theme-page overlay (Part B): applies a user-picked custom colour and/or
+     * liquid-glass translucency on top of any resolved base palette.
+     *
+     * ASSUMPTION — custom colour is ACCENT-FIRST (approved direction: colour
+     * choice first). It recolours the accent surfaces only: accentBg,
+     * accentText, popupAccentBg, popupAccentText, shiftActiveBg,
+     * shiftActiveIcon, suggestionPrimaryBg and suggestionPrimaryText.
+     * It deliberately does NOT change keyboardBg / keyBg / specialKeyBg /
+     * spacebarBg / text colours: the background and the keys keep the base
+     * palette (dark by default for THEME_CUSTOM, see note below), so a loud
+     * custom colour cannot wreck key legibility. If Amr later wants the
+     * background/keys to derive from the custom colour, that is a one-line
+     * change here (tint keyboardBg/keyBg from customColor) — it is not done
+     * in this pass.
+     *
+     * NOTE — THEME_CUSTOM has no palette of its own in resolvePalettePure:
+     * it falls through to the existing `else` branch, i.e. the exact
+     * THEME_DARK palette, and isThemeDark() likewise treats it as dark
+     * (its `else -> true`). The custom colour is then layered on top here.
+     *
+     * Byte-identical guarantee: when customColor is null or -1 (no colour
+     * picked) AND opacityPercent is 100, the returned palette is the base
+     * palette unchanged — all 7 existing palettes are untouched.
+     *
+     * LIQUID GLASS — opacityPercent is clamped to 50..100 (default 100).
+     * Below 100 the keyboard/key backgrounds become translucent and the key
+     * stroke switches to the liquid-glass stroke colour (#3D4B63, the stroke
+     * of the THEME_LIQUID_GLASS palette #121721/#242C3C/#3D4B63), which reads
+     * as frosted glass. This is NOT real blur: a true frosted blur needs
+     * WindowManager blur (API 31+ setBackgroundBlurRadius on the IME window),
+     * which this IME does not use, so no blur is claimed here. Translucency
+     * only shows an effect where something is behind the keyboard window;
+     * over an opaque app it simply looks like a slightly different solid
+     * colour. getGlassHighlightColor() supplies a soft white top highlight
+     * (~12% alpha) for key backgrounds that want the glass sheen.
+     */
+    fun applyCustomAndGlass(
+        base: ThemePalette,
+        customColor: Int?,
+        opacityPercent: Int
+    ): ThemePalette {
+        var result = base
+
+        if (customColor != null && customColor != -1) {
+            val onAccent = contrastingTextOn(customColor)
+            result = result.copy(
+                accentBg = customColor,
+                accentText = onAccent,
+                popupAccentBg = customColor,
+                popupAccentText = onAccent,
+                // 0x46 alpha matches the existing shiftActiveBg convention
+                // (e.g. dark palette shiftActiveBg = 0x46A8C7FA).
+                shiftActiveBg = blendWithAlpha(customColor, 0x46),
+                shiftActiveIcon = customColor,
+                // Translucent wash of the custom colour, same 0x46 alpha as
+                // the shift wash, so the primary suggestion reads as a tint
+                // of the custom colour rather than a solid block of it.
+                suggestionPrimaryBg = blendWithAlpha(customColor, 0x46),
+                suggestionPrimaryText = onAccent
+            )
+        }
+
+        val opacity = opacityPercent.coerceIn(50, 100)
+        if (opacity < 100) {
+            val alpha = opacity * 255 / 100
+            result = result.copy(
+                keyboardBg = blendWithAlpha(result.keyboardBg, alpha),
+                // Keys stay slightly more opaque than the background so the
+                // key grid still reads over a translucent background.
+                keyBg = blendWithAlpha(result.keyBg, minOf(255, alpha + 20)),
+                // Liquid-glass stroke, replacing the base stroke while glass
+                // mode is active (subtle, lighter than the dark strokes).
+                keyStroke = blendWithAlpha(0xFF3D4B63.toInt(), alpha)
+            )
+        }
+
+        return result
+    }
+
+    /**
+     * White text on dark colours, dark-navy (#041E49 — the navy already used
+     * for accentText in the light/material palettes) on light colours.
+     * Uses relative luminance (sRGB, threshold 0.5); the alpha channel of
+     * the supplied colour is ignored.
+     */
+    fun contrastingTextOn(color: Int): Int {
+        fun channel(c: Int): Double {
+            val s = c / 255.0
+            return if (s <= 0.03928) s / 12.92 else Math.pow((s + 0.055) / 1.055, 2.4)
+        }
+        val r = channel((color shr 16) and 0xFF)
+        val g = channel((color shr 8) and 0xFF)
+        val b = channel(color and 0xFF)
+        val luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+        return if (luminance > 0.5) 0xFF041E49.toInt() else 0xFFFFFFFF.toInt()
+    }
+
+    /**
+     * Soft white top highlight for liquid-glass key backgrounds (~12% alpha,
+     * i.e. alpha 31/255). Provided for the Theme page / key-rendering pass;
+     * not yet consumed by any key background in this pass.
+     */
+    fun getGlassHighlightColor(): Int {
+        return blendWithAlpha(0xFFFFFFFF.toInt(), 31)
     }
 }

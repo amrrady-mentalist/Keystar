@@ -130,6 +130,12 @@ class CustomKeyboardService : InputMethodService() {
         return prefs.getBoolean("show_number_row", true)
     }
 
+    // Part B (Theme page): optional quick-emoji strip above the key rows.
+    // Default false, so current behaviour (no strip) is preserved.
+    private fun showEmojiRow(): Boolean {
+        return prefs.getBoolean("show_emoji_row", false)
+    }
+
     private fun showKeyBorders(): Boolean {
         return prefs.getBoolean("show_key_borders", true)
     }
@@ -440,7 +446,9 @@ class CustomKeyboardService : InputMethodService() {
 
     private val prefChangeListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            "key_font_size", "font_style", "keyboard_height", "theme_override", "button_width", "key_popup_preview" -> {
+            "key_font_size", "font_style", "keyboard_height", "theme_override", "button_width", "key_popup_preview",
+            "show_number_row", "show_key_borders", "key_shape", "keyboard_layout_style",
+            "custom_theme_color", "keyboard_opacity_percent", "show_emoji_row" -> {
                 if (::rootContainer.isInitialized) {
                     render()
                 }
@@ -650,9 +658,33 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun refreshActivePalette(): KeyboardThemeManager.ThemePalette {
-        return KeyboardThemeManager.resolvePalette(this, getThemeMode()).also {
+        val base = KeyboardThemeManager.resolvePalette(this, getThemeMode())
+        // Part B (Theme page): layer the custom accent colour (only when the
+        // "custom" theme is selected) and the liquid-glass opacity over the
+        // resolved base palette. Opacity applies to every base theme.
+        return KeyboardThemeManager.applyCustomAndGlass(
+            base,
+            getCustomThemeColor(),
+            getKeyboardOpacityPercent()
+        ).also {
             activePalette = it
         }
+    }
+
+    // Part B (Theme page): the custom colour only applies when the theme
+    // mode is "custom". -1 (or unset) means "no colour picked" and leaves
+    // the base palette untouched. Stored as an Int via SharedPreferences.
+    private fun getCustomThemeColor(): Int? {
+        if (getThemeMode() != KeyboardThemeManager.THEME_CUSTOM) return null
+        val stored = prefs.getInt(KeyboardThemeManager.PREF_CUSTOM_THEME_COLOR, -1)
+        return if (stored == -1) null else stored
+    }
+
+    // Part B (Theme page): keyboard translucency, 50..100 percent.
+    // 100 (default) = fully opaque, i.e. the base palette unchanged.
+    private fun getKeyboardOpacityPercent(): Int {
+        return prefs.getInt(KeyboardThemeManager.PREF_KEYBOARD_OPACITY, 100)
+            .coerceIn(50, 100)
     }
 
     private fun currentPalette(): KeyboardThemeManager.ThemePalette {
@@ -778,6 +810,16 @@ class CustomKeyboardService : InputMethodService() {
         topBarContainer = buildTopBar()
         rootContainer.addView(topBarContainer)
 
+        // Part B (Theme page): optional quick-emoji strip, above the key rows
+        // (same render() spot where the number row is gated below, in the
+        // Mode.LETTERS branch). Only in LETTERS mode — it would be redundant
+        // above the full emoji panel / clipboard / numbers views. Default off.
+        // Note: refreshAfterShiftAutoOff() also re-adds this strip
+        // (coordinator fix, 2026-11-30), so it survives shift auto-off.
+        if (showEmojiRow() && currentMode == Mode.LETTERS) {
+            rootContainer.addView(buildEmojiRow())
+        }
+
         when (currentMode) {
             Mode.CLIPBOARD -> rootContainer.addView(buildClipboardPanel())
             Mode.EMOJI -> {
@@ -846,6 +888,9 @@ class CustomKeyboardService : InputMethodService() {
             rootContainer.removeViewAt(i)
         }
         var insertAt = topBarIndex + 1
+        if (showEmojiRow()) {
+            rootContainer.addView(buildEmojiRow(), insertAt++)
+        }
         if (currentLang == Lang.AR) {
             if (showNumberRow()) {
                 rootContainer.addView(buildArabicNumberRow(), insertAt++)
@@ -1735,6 +1780,26 @@ class CustomKeyboardService : InputMethodService() {
                 refreshTopBar()
             }
         }
+    }
+
+    /**
+     * Part B (Theme page): wrapper that makes buildCommonEmojiScroll() usable
+     * as a standalone row. That function was dead code (defined, never called)
+     * and returns a HorizontalScrollView sized (0 wide, weight 1) for a
+     * horizontal parent — added directly to the vertical rootContainer it
+     * would be 0 wide and invisible. Re-parenting its LayoutParams to
+     * MATCH_PARENT x one key row high fixes that without touching the
+     * function itself. The inner emoji TextViews commit the tapped emoji
+     * (no trailing space, matching the original dead code) via
+     * applyKeyTouchBehavior.
+     */
+    private fun buildEmojiRow(): View {
+        val scroll = buildCommonEmojiScroll()
+        scroll.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            dp(getRowHeightDp())
+        )
+        return scroll
     }
 
     private fun buildCommonEmojiScroll(): HorizontalScrollView {

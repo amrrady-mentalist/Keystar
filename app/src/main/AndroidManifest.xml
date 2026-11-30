@@ -39,6 +39,14 @@
             </intent-filter>
         </activity>
 
+
+        <activity
+            android:name=".ThemeActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:label="@string/theme_page_title" />
+
         <activity
             android:name=".VoicePermissionActivity"
             android:theme="@style/Theme.CustomKeyboard.Translucent"
