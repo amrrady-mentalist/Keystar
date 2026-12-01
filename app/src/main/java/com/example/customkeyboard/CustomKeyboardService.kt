@@ -56,8 +56,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
-import androidx.emoji2.emoji2.BundledEmojiCompatConfig
-import androidx.emoji2.emoji2.EmojiCompat
+import androidx.emoji2.bundled.BundledEmojiCompatConfig
+import androidx.emoji2.text.EmojiCompat
 import java.text.BreakIterator
 import kotlin.math.abs
 
