@@ -365,7 +365,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun emojiDisplayText(emoji: String): CharSequence {
         return try {
             val compat = EmojiCompat.get()
-            if (compat.loadState == EmojiCompat.LOAD_STATE_SUCCEEDED) compat.process(emoji) else emoji
+            if (compat.loadState == EmojiCompat.LOAD_STATE_SUCCEEDED) (compat.process(emoji) ?: emoji) else emoji
         } catch (e: Exception) {
             emoji
         }
