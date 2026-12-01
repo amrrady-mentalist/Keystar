@@ -58,6 +58,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
+        // Fix 2 (theme): users who never picked a theme keep the dark
+        // keyboard they had before v2 — see ensureStoredTheme().
+        KeyboardThemeManager.ensureStoredTheme(prefs)
         val savedTheme = prefs.getString("theme_override", "premium")
         val targetMode = when (savedTheme) {
             "light" -> AppCompatDelegate.MODE_NIGHT_NO

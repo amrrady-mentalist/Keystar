@@ -1,6 +1,7 @@
 package com.example.customkeyboard
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.os.Build
 import androidx.core.content.ContextCompat
@@ -94,6 +95,35 @@ object KeyboardThemeManager {
     fun isSystemDark(context: Context): Boolean {
         return (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
             Configuration.UI_MODE_NIGHT_YES
+    }
+
+    // Fix 2 (theme, 2026-12-01) — one-time migration for users who never
+    // picked a theme. Root cause of "themes aren't applied": before v2
+    // the fallback default for theme_override was "dark"; v2 changed
+    // the fallback to "premium" in the service, ThemeActivity and
+    // MainActivity. A user who had never stored a pick therefore went
+    // from Dark (the old default) to Premium on the v2 update — and
+    // Premium follows the ANDROID SYSTEM night mode, not the host app's
+    // dark mode, so with the system in light mode (daytime) the keyboard
+    // turned light even while the chat app behind it was dark. Nothing
+    // was overriding a stored pick — there simply was no stored pick,
+    // and the new default silently re-based the user.
+    //
+    // This writes "dark" once, ONLY when theme_override was never
+    // stored at all, restoring the pre-v2 dark for existing users.
+    // A stored pick (any value, including "light" and "premium") is
+    // never overwritten — the Theme page selection stays authoritative.
+    // New installs (no prefs yet) also get "dark" written here, which
+    // is a deliberate change from the v2 "premium" fallback: the
+    // keyboard is a dark tool by default, and Premium is still one tap
+    // away in the Theme page. Call from CustomKeyboardService.onCreate,
+    // ThemeActivity.onCreate and MainActivity.onCreate BEFORE they read
+    // the saved theme, so the radio/summary and the activities' night
+    // mode agree with what the service will resolve.
+    fun ensureStoredTheme(prefs: SharedPreferences) {
+        if (!prefs.contains("theme_override")) {
+            prefs.edit().putString("theme_override", THEME_DARK).apply()
+        }
     }
 
     fun isThemeDark(themeMode: String, systemDark: Boolean): Boolean {

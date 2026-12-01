@@ -95,9 +95,8 @@ class CustomKeyboardService : InputMethodService() {
     private lateinit var rootOverlayContainer: FrameLayout
     private lateinit var rootContainer: LinearLayout
     private lateinit var topBarContainer: ViewGroup
-    // Area 2: the two rows inside topBarContainer, refreshed independently.
-    private lateinit var toolbarRow: ViewGroup
-    private lateinit var suggestionStrip: ViewGroup
+    // Fix 2: topBarContainer is ONE single row again (suggestions on the
+    // left, fade, icons on the right) — the v2 two-row split is reverted.
     private var keyPopupManager: KeyPopupPreviewManager? = null
     private lateinit var prefs: SharedPreferences
     private lateinit var clipboardManager: ClipboardManager
@@ -187,19 +186,24 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
-    // Area 2: the toolbar row is a fixed 40dp (Premium spec §2.4); the
-    // suggestion strip scales with the keyboard-height pref. The old
-    // getTopBarHeightDp() (one height for the whole bar) is deleted.
-    private val TOOLBAR_HEIGHT_DP = 40
-
-    private fun getSuggestionStripHeightDp(): Int {
+    // Fix 2: ONE top-bar height again (pre-v2 values). The single row
+    // is 46dp at Normal — the v2 split was 40dp toolbar + 44dp strip
+    // (85dp total), which is why the keyboard grew taller and the top
+    // looked like a separate band stuck on.
+    private fun getTopBarHeightDp(): Int {
         return when (prefs.getString("keyboard_height", "normal")) {
-            "compact" -> 40
-            "tall" -> 48
-            "extra_tall" -> 52
-            else -> 44
+            "compact" -> 42
+            "tall" -> 50
+            "extra_tall" -> 54
+            else -> 46
         }
     }
+
+    // Fix 2: width of the fade at the right edge of the suggestion area
+    // (the HorizontalScrollView's own fading edge). Not a hard-coded
+    // end-padding for the icons — the icon cluster width is measured by
+    // the layout (4 x 40dp targets + gaps), see buildTopBar().
+    private val SUGGESTION_FADE_WIDTH_DP = 28
 
     // Premium (AREA 1): 20 / 22 / 24 / 27sp. The old wide-Arabic size
     // tweaks and the +1sp system-font bump are deleted: the size is now
@@ -381,7 +385,7 @@ class CustomKeyboardService : InputMethodService() {
                 pendingScreenshotTime = System.currentTimeMillis()
                 lastSeenScreenshotUri = null
                 if (!userStartedTyping) {
-                    refreshSuggestions()
+                    refreshTopBar()
                 }
             } else {
                 val text = item.coerceToText(this).toString()
@@ -391,7 +395,7 @@ class CustomKeyboardService : InputMethodService() {
                     pendingClipTime = System.currentTimeMillis()
                     lastPastedClipText = null
                     if (!userStartedTyping) {
-                        refreshSuggestions()
+                        refreshTopBar()
                     }
                 }
             }
@@ -452,7 +456,7 @@ class CustomKeyboardService : InputMethodService() {
                                 pendingScreenshotUri = uri
                                 pendingScreenshotTime = dateAddedSec * 1000
                                 if (!userStartedTyping) {
-                                    refreshSuggestions()
+                                    refreshTopBar()
                                 }
                             }
                         }
@@ -497,7 +501,7 @@ class CustomKeyboardService : InputMethodService() {
             pendingClipText = null
             pendingScreenshotUri = null
             if (hadPending) {
-                refreshSuggestions()
+                refreshTopBar()
             }
         }
     }
@@ -538,6 +542,9 @@ class CustomKeyboardService : InputMethodService() {
         super.onCreate()
         activeInstance = this
         prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
+        // Fix 2 (theme): users who never picked a theme keep the dark
+        // keyboard they had before v2 — see ensureStoredTheme().
+        KeyboardThemeManager.ensureStoredTheme(prefs)
         prefs.registerOnSharedPreferenceChangeListener(prefChangeListener)
         val savedAltMode = prefs.getString("last_alt_mode", Mode.SYMBOLS.name)
         lastAltMode = try {
@@ -696,13 +703,27 @@ class CustomKeyboardService : InputMethodService() {
         val textBefore = textBeforeRaw.trim()
         lastCommittedWord = textBefore.split(Regex("\\s+")).lastOrNull { it.isNotEmpty() } ?: ""
 
-        if (!::rootContainer.isInitialized || rootContainer.childCount == 0 || modeChanged) {
+        // Fix 2 (theme): re-resolve the palette on every input-view
+        // start. render() does this too, but when the existing view is
+        // reused (else branch below) nothing re-read the palette — so a
+        // theme picked in the Theme page while the keyboard was hidden
+        // could be missed until a full render / restart. ThemePalette
+        // is a data class, so == compares every colour: if the resolved
+        // palette changed since the view was built, force a full render
+        // (refreshActivePalette() alone only updates the stored palette
+        // field — it does not repaint the keys already on screen).
+        // With this, the Theme page selection shows on the next field
+        // open at the latest. When nothing changed, the cheap else
+        // branch is kept, so opening a field stays fast.
+        val paletteBefore = activePalette
+        val paletteAfter = refreshActivePalette()
+        val themeChanged = paletteBefore != null && paletteBefore != paletteAfter
+        if (!::rootContainer.isInitialized || rootContainer.childCount == 0 || modeChanged || themeChanged) {
             render()
         } else {
-            // New field: toolbar state and suggestion content may both have
-            // changed, so refresh both rows (the only two-row call site).
-            refreshToolbar()
-            refreshSuggestions()
+            // New field: top-bar state and suggestion content may both
+            // have changed, so rebuild the single top bar.
+            refreshTopBar()
             refreshEnterKey(info)
         }
     }
@@ -733,7 +754,7 @@ class CustomKeyboardService : InputMethodService() {
             if (prevWord.isNotEmpty()) {
                 lastCommittedWord = prevWord
             }
-            refreshSuggestions()
+            refreshTopBar()
         }
     }
 
@@ -743,8 +764,15 @@ class CustomKeyboardService : InputMethodService() {
     private var pixelSansTypeface: Typeface? = null
 
     private fun getThemeMode(): String {
-        // Premium (AREA 1): "premium" is the default for new installs.
-        // Existing users keep their stored pick (a stored "dark" still wins).
+        // Fix 2 (theme): the STORED pick is authoritative and is never
+        // overridden here. "premium" is only the fallback when nothing
+        // was ever stored — and ensureStoredTheme() (called in onCreate)
+        // has already written "dark" for pre-v2 users who never picked,
+        // so the fallback only ever fires for genuinely new installs.
+        // Premium follows the ANDROID SYSTEM night mode, not the host
+        // app's dark mode: a dark chat app does not make Premium dark.
+        // A user who wants a dark keyboard while the system is light
+        // must pick Dark (not Premium / System) in the Theme page.
         return prefs.getString("theme_override", "premium") ?: "premium"
     }
 
@@ -981,34 +1009,21 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
-    // Area 2: the old refreshTopBar rebuilt the whole top bar (toolbar +
-    // suggestions) on every keystroke, which is also what made the bar
-    // flip-flop between the 7-icon toolbar and the suggestion overlay.
-    // The two rows are now refreshed independently, and each call site
-    // refreshes only the row whose content actually changed.
-    private fun refreshToolbar() {
+    // Fix 2: ONE refresh for the ONE top bar. The v2 split had
+    // refreshToolbar() + refreshSuggestions() rebuilding two rows
+    // independently; the single row is rebuilt whole, exactly like
+    // the pre-v2 refreshTopBar() (replace in place in rootContainer).
+    private fun refreshTopBar() {
         if (!::topBarContainer.isInitialized || !::rootContainer.isInitialized) return
-        if (!::toolbarRow.isInitialized) return
-        val index = topBarContainer.indexOfChild(toolbarRow)
+        val index = rootContainer.indexOfChild(topBarContainer)
         if (index < 0) return
-        val newRow = buildToolbarRow()
-        topBarContainer.removeViewAt(index)
-        topBarContainer.addView(newRow, index)
-        toolbarRow = newRow
+        val newBar = buildTopBar()
+        rootContainer.removeViewAt(index)
+        rootContainer.addView(newBar, index)
+        topBarContainer = newBar
     }
 
-    private fun refreshSuggestions() {
-        if (!::topBarContainer.isInitialized || !::rootContainer.isInitialized) return
-        if (!::suggestionStrip.isInitialized) return
-        val index = topBarContainer.indexOfChild(suggestionStrip)
-        if (index < 0) return
-        val newStrip = buildSuggestionStrip()
-        topBarContainer.removeViewAt(index)
-        topBarContainer.addView(newStrip, index)
-        suggestionStrip = newStrip
-    }
-
-    // Rebuilds only the suggestion bar and the letter/number rows (for shift-state
+    // Rebuilds only the top bar and the letter/number rows (for shift-state
     // re-casing), leaving the bottom row, window chrome, and popup theme untouched.
     // A full render() tears down and reinflates the *entire* keyboard \u2014 every key,
     // every listener, every background \u2014 which was firing on every single letter
@@ -1017,7 +1032,7 @@ class CustomKeyboardService : InputMethodService() {
     // frames were also why key-preview popups sometimes read a not-yet-laid-out
     // key position and rendered bunched up at the top instead of above the key.
     private fun refreshAfterShiftAutoOff() {
-        refreshSuggestions()
+        refreshTopBar()
         if (currentMode != Mode.LETTERS) return
         if (!::topBarContainer.isInitialized || !::rootContainer.isInitialized) return
         val topBarIndex = rootContainer.indexOfChild(topBarContainer)
@@ -1132,157 +1147,139 @@ class CustomKeyboardService : InputMethodService() {
 
     // ---------- top bar: suggestions / common emojis / clipboard / settings ----------
 
-    // ---------- top bar: toolbar row + suggestion strip (Area 2) ----------
+    // ---------- top bar: ONE single row (Fix 2) ----------
     //
-    // Two separate solid rows, always in this order:
-    //   (a) toolbar row — 40dp, ALWAYS present, max 4 icons (mic, emoji,
-    //       clipboard, settings), 24dp glyphs, 8dp gaps, fixed-width group.
-    //       In CLIPBOARD mode it becomes the clipboard header (back /
-    //       "Clipboard History" / delete) instead.
-    //   (b) suggestion strip — 1dp divider + 44dp strip (scales with the
-    //       keyboard-height pref), up to 3 centred suggestion chips on a
-    //       solid opaque background. Visible in LETTERS mode (even when
-    //       empty, so the keyboard height never jumps while typing) and
-    //       while voice typing; hidden in the other modes, where there are
-    //       no suggestions to show.
-    // The rows never swap places: the toolbar never disappears when
-    // suggestions appear, and the strip never slides under the icons —
-    // the strip is a plain sibling of the toolbar, not an overlay.
-    // The old FrameLayout overlay (buildSuggestionsTopBar), the 26dp fade
-    // view and the 145dp hard-coded end padding are deleted.
+    // Amr's correction (2026-12-01): the v2 two-row split was wrong.
+    // The bar is ONE row again, ~46dp at Normal, exactly as before v2:
+    //   [ suggestions (left, scrolling) | fade | mic emoji clipboard settings (right) ]
+    //
+    // How the old overlap bug is fixed properly this time (no overlay,
+    // no hard-coded 145dp):
+    //   * The row is a plain horizontal LinearLayout — NOT a FrameLayout
+    //     overlay. The suggestion scroll area is a HorizontalScrollView
+    //     with layout weight 1, so its width is MEASURED by the layout:
+    //     screen width minus the icon cluster. It physically cannot
+    //     extend under the icons, because it ends where they begin.
+    //   * The icon cluster is 4 x 40dp touch targets + 8dp gaps
+    //     (4*40 + 4*8 = 192dp) plus the row's 6dp end padding — that
+    //     is the measured right-hand reserve, not a guessed constant.
+    //   * The fade is the scroll view's OWN horizontal fading edge
+    //     (28dp, SUGGESTION_FADE_WIDTH_DP), drawn by Android over the
+    //     scroll content at the edge nearest the icons. It appears
+    //     whenever the suggestion content is wider than the area — i.e.
+    //     exactly when a word would otherwise run into the icons — and
+    //     is invisible when everything fits, so there is no ghosting.
+    //   * The scroll container's end padding is one fade width (28dp),
+    //     so the last chip can be scrolled fully clear of the fade and
+    //     is never left half-faded forever.
+    //   * Chips keep the v2 pill style and ellipsize (maxWidth 1/3 of
+    //     the screen), so a long word is cut with "…" inside its chip
+    //     instead of sliding under an icon.
+    //
+    // Integration (Amr: "strip looks stuck on top of the keyboard"):
+    //   * The row has NO background of its own — it is transparent, so
+    //     the root container's top-rounded keyboard background
+    //     (applyPanelTopCorners, 18dp) shows straight through. There is
+    //     no separate white/light band and no divider line between the
+    //     bar and the keys: the bar IS the top of the keyboard.
+    //   * The icon cluster alone gets a solid bgColor() background
+    //     (== keyboardBg in every palette) so nothing can ever show
+    //     through behind the icons; same colour as the root, so no edge.
+    //   * No extra top margin/padding between the bar and the number
+    //     row: the bar is the first child of rootContainer, the number
+    //     row follows immediately. The root's 4dp top padding is the
+    //     panel edge (needed for the rounded corners), not a separator.
+    //   * topBarBg / suggestionBarBg stay in the palette (both equal
+    //     keyboardBg in every palette) but the single row no longer
+    //     paints them as separate bands.
+    //
+    // Voice / clipboard keep the pre-v2 full-row behaviour: while voice
+    // typing the whole row is the voice bar; in Clipboard mode the
+    // whole row is the clipboard header. In every other mode the row
+    // is always present with the same height (empty suggestion area
+    // when there is nothing to suggest), so the keyboard never jumps.
 
     private fun buildTopBar(): ViewGroup {
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
+        if (isVoiceListening) {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(getTopBarHeightDp())
+                )
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), 0, dp(6), 0)
+                addView(buildVoiceTypingBar())
+            }
         }
-        toolbarRow = buildToolbarRow()
-        container.addView(toolbarRow)
-        suggestionStrip = buildSuggestionStrip()
-        container.addView(suggestionStrip)
-        return container
-    }
 
-    // The toolbar row: 40dp, solid topBarBg, 4 icons max. The icon group is
-    // a fixed-width WRAP_CONTENT group at the start of the row; nothing in
-    // the strip can ever slide underneath it.
-    private fun buildToolbarRow(): ViewGroup {
+        if (currentMode == Mode.CLIPBOARD) {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(getTopBarHeightDp())
+                )
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(6), 0, dp(6), 0)
+                addView(iconButton(R.drawable.ic_arrow_back, "Back") { switchMode(Mode.LETTERS) })
+                addView(TextView(this@CustomKeyboardService).apply {
+                    text = "Clipboard History"
+                    setTextColor(textColor())
+                    setTypeface(Typeface.DEFAULT_BOLD)
+                    textSize = 14f
+                    setPadding(dp(8), 0, dp(8), 0)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                addView(iconButtonText("\u232b") { deleteChar() })
+            }
+        }
+
+        // The single row: suggestions left, icons right, same row.
+        // LTR is forced (as in the pre-v2 overlay) so the icons stay on
+        // the right in both English and Arabic.
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(TOOLBAR_HEIGHT_DP)
+                dp(getTopBarHeightDp())
             )
-            setBackgroundColor(currentPalette().topBarBg)
-            setPadding(dp(8), 0, dp(8), 0)
-        }
-        if (currentMode == Mode.CLIPBOARD) {
-            // Clipboard header (kept from the old top bar): back, title, delete.
-            row.addView(iconButton(R.drawable.ic_arrow_back, "Back") { switchMode(Mode.LETTERS) })
-            row.addView(TextView(this@CustomKeyboardService).apply {
-                text = "Clipboard History"
-                setTextColor(textColor())
-                setTypeface(Typeface.DEFAULT_BOLD)
-                textSize = 14f
-                setPadding(dp(8), 0, dp(8), 0)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            row.addView(iconButtonText("\u232b") { deleteChar() })
-        } else {
-            // Max 4 icons, in this order. Translate / font-switch / grid
-            // duplicates are deleted from the keyboard toolbar (font switch
-            // stays in the Theme page, not on the keyboard).
-            row.addView(topBarIconButton(R.drawable.ic_mic, "Voice Typing") { triggerVoiceInput() })
-            row.addView(topBarIconButton(R.drawable.ic_emoji_toolbar, "Emojis") {
-                switchMode(if (currentMode == Mode.EMOJI) Mode.LETTERS else Mode.EMOJI)
-            })
-            row.addView(topBarIconButton(R.drawable.ic_clipboard, "Clipboard") { switchMode(Mode.CLIPBOARD) })
-            row.addView(topBarIconButton(R.drawable.ic_settings, "Settings") {
-                val intent = android.content.Intent(this, MainActivity::class.java).apply {
-                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                startActivity(intent)
-            })
-        }
-        return row
-    }
-
-    // One toolbar icon: 24dp glyph on a 40dp touch target, 8dp gap to the
-    // next icon (the trailing margin on the last icon is harmless — the
-    // group is left-aligned in a MATCH_PARENT row).
-    private fun topBarIconButton(drawableResId: Int, contentDesc: String, onClick: () -> Unit): View {
-        val touch = dp(40)
-        val pad = dp(8)
-        return ImageView(this).apply {
-            setImageResource(drawableResId)
-            setColorFilter(textColor())
-            contentDescription = contentDesc
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setPadding(pad, pad, pad, pad)
-            layoutParams = LinearLayout.LayoutParams(touch, touch).apply {
-                marginEnd = dp(8)
-            }
-            applyKeyTouchBehavior(this, pressHighlightColor(), null, KEY_RADIUS_DP) { onClick() }
-        }
-    }
-
-    // The suggestion strip section: a 1dp divider over the strip row. Kept
-    // as one child of the top-bar container so hiding the strip hides the
-    // divider with it. Background is the opaque palette suggestionBarBg —
-    // it stays opaque even when the keyboard opacity pref is below 100
-    // (applyCustomAndGlass never touches it).
-    private fun buildSuggestionStrip(): ViewGroup {
-        val section = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        }
-        val showStrip = currentMode == Mode.LETTERS || isVoiceListening
-        section.visibility = if (showStrip) View.VISIBLE else View.GONE
-        if (showStrip) {
-            section.addView(View(this).apply {
-                setBackgroundColor(currentPalette().dividerColor)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(1)
-                )
-            })
-            section.addView(buildSuggestionStripContent())
-        }
-        return section
-    }
-
-    // The strip row itself: solid opaque background, up to 3 suggestion
-    // chips centred as a group (each capped at a third of the strip width,
-    // ellipsis beyond that). While voice typing, the voice bar takes the
-    // whole strip instead. When there is nothing to suggest the strip is
-    // an empty solid row — it never collapses in LETTERS mode, so typing
-    // never changes the keyboard height.
-    private fun buildSuggestionStripContent(): View {
-        val strip = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(getSuggestionStripHeightDp())
-            )
-            setBackgroundColor(currentPalette().suggestionBarBg)
+            // No background: the root's top-rounded keyboard background
+            // shows through — one keyboard, not a strip on top of one.
             setPadding(dp(6), 0, dp(6), 0)
         }
 
-        if (isVoiceListening) {
-            strip.addView(buildVoiceTypingBar())
-            return strip
+        // Suggestion area: weight 1, so its width is measured, never
+        // guessed. It ends at the fade; the icons begin after it.
+        val scroll = HorizontalScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            clipToPadding = false
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            isHorizontalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(SUGGESTION_FADE_WIDTH_DP))
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            // End padding = one fade width: the last chip can be scrolled
+            // fully clear of the fade.
+            setPadding(dp(2), 0, dp(SUGGESTION_FADE_WIDTH_DP), 0)
+            clipToPadding = false
         }
 
-        // Leading media chips first (copied text / screenshot), only before
-        // the user has started typing — same gating as the old overlay bar.
+        // Chips: leading media chips first, then contextual suggestions
+        // (max 3 total, v2 pill style), then at most one word→emoji
+        // slot — same chip-building logic as the v2 strip, minus the
+        // strip itself. Engine call unchanged.
         val chips = mutableListOf<View>()
         if (!userStartedTyping && wordBuffer.isEmpty()) {
             val clipText = pendingClipText
@@ -1295,9 +1292,6 @@ class CustomKeyboardService : InputMethodService() {
                 if (shotUri != null) chips.add(buildScreenshotChip(shotUri))
             }
         }
-
-        // Then contextual suggestions (LETTERS mode only, as before), up to
-        // 3 chips total on the strip. Engine call unchanged (Area 4 owns it).
         val remaining = (3 - chips.size).coerceAtLeast(0)
         if (remaining > 0 && currentMode == Mode.LETTERS) {
             val typingContext = getActiveTypingContext()
@@ -1316,13 +1310,6 @@ class CustomKeyboardService : InputMethodService() {
                 chips.add(suggestionChip(item, isPrimarySlot = (index == 0)))
             }
         }
-
-        // V2 merge (Area 3, adapted to the Area 2 strip): at most ONE
-        // word→emoji suggestion slot, counting toward the 3-chip cap.
-        // The engine never emits isEmoji items, so look the typed word up
-        // via Dictionary.getEmojisForWord() (emoji_map direct match first).
-        // Only when a mapping exists, and never in password / number /
-        // phone / email fields. Tapping it is handled by suggestionChip().
         if (chips.size < 3 && currentMode == Mode.LETTERS && isEmojiAllowedForCurrentField()) {
             val currentWord = getActiveTypingContext().currentWord
             val emojiSuggestion = if (currentWord.isNotBlank()) {
@@ -1337,14 +1324,62 @@ class CustomKeyboardService : InputMethodService() {
                 )
             }
         }
+        chips.forEach { container.addView(it) }
+        scroll.addView(container)
+        row.addView(scroll)
 
-        chips.forEach { strip.addView(it) }
-        return strip
+        // Icon cluster, on the right, in the same row. Solid bgColor()
+        // (== keyboardBg in every palette) so no suggestion can ever
+        // show through behind an icon; same colour as the root, so the
+        // cluster does not read as a separate band.
+        val icons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(bgColor())
+        }
+        icons.addView(topBarIconButton(R.drawable.ic_mic, "Voice Typing") { triggerVoiceInput() })
+        icons.addView(topBarIconButton(R.drawable.ic_emoji_toolbar, "Emojis") {
+            switchMode(if (currentMode == Mode.EMOJI) Mode.LETTERS else Mode.EMOJI)
+        })
+        icons.addView(topBarIconButton(R.drawable.ic_clipboard, "Clipboard") { switchMode(Mode.CLIPBOARD) })
+        icons.addView(topBarIconButton(R.drawable.ic_settings, "Settings") {
+            val intent = android.content.Intent(this, MainActivity::class.java).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        })
+        row.addView(icons)
+        return row
     }
 
-    // Max width of one suggestion chip: a third of the screen width, so 3
-    // chips can never overflow the strip. Recomputed on every rebuild, so
-    // rotation (which recreates the input view) picks up the new width.
+    // One toolbar icon: 24dp glyph on a 40dp touch target, 8dp gap to
+    // the next icon. Four of these + the row padding are the measured
+    // right-hand reserve in buildTopBar() — never a hard-coded constant.
+    private fun topBarIconButton(drawableResId: Int, contentDesc: String, onClick: () -> Unit): View {
+        val touch = dp(40)
+        val pad = dp(8)
+        return ImageView(this).apply {
+            setImageResource(drawableResId)
+            setColorFilter(textColor())
+            contentDescription = contentDesc
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(touch, touch).apply {
+                marginEnd = dp(8)
+            }
+            applyKeyTouchBehavior(this, pressHighlightColor(), null, KEY_RADIUS_DP) { onClick() }
+        }
+    }
+
+    // Max width of one suggestion chip: a third of the screen width, so a
+    // long word ellipsizes inside its chip instead of running into the
+    // icons. Recomputed on every rebuild, so rotation (which recreates
+    // the input view) picks up the new width. The scroll view clips and
+    // fades anything beyond the measured suggestion area anyway.
     private fun suggestionSlotMaxWidth(): Int {
         return (resources.displayMetrics.widthPixels / 3) - dp(12)
     }
@@ -1467,7 +1502,7 @@ class CustomKeyboardService : InputMethodService() {
             voiceIsStatusPrompt = false
             voiceDisplayText = text.trim()
             uncommittedVoiceText = ""
-            refreshSuggestions()
+            refreshTopBar()
         }
     }
 
@@ -1523,7 +1558,7 @@ class CustomKeyboardService : InputMethodService() {
         voiceIsStatusPrompt = true
         uncommittedVoiceText = ""
         resetVoiceTimeout()
-        refreshSuggestions()
+        refreshTopBar()
         startListeningInternal()
     }
 
@@ -1575,7 +1610,7 @@ class CustomKeyboardService : InputMethodService() {
                                 voiceIsStatusPrompt = true
                                 voiceDisplayText = if (currentLang == Lang.AR) "\u062a\u0643\u0644\u0651\u0645 \u0627\u0644\u0622\u0646..." else "Listening..."
                                 uncommittedVoiceText = ""
-                                refreshSuggestions()
+                                refreshTopBar()
                                 voiceHandler.postDelayed({
                                     if (isVoiceListening) {
                                         restartListeningIfActive()
@@ -1597,7 +1632,7 @@ class CustomKeyboardService : InputMethodService() {
                                 voiceIsStatusPrompt = false
                                 voiceDisplayText = recognized
                                 uncommittedVoiceText = ""
-                                refreshSuggestions()
+                                refreshTopBar()
                             }
                         }
                         if (isVoiceListening) {
@@ -1613,7 +1648,7 @@ class CustomKeyboardService : InputMethodService() {
                                 voiceIsStatusPrompt = false
                                 voiceDisplayText = partial
                                 uncommittedVoiceText = partial
-                                refreshSuggestions()
+                                refreshTopBar()
                             }
                         }
                         resetVoiceTimeout()
@@ -1640,7 +1675,7 @@ class CustomKeyboardService : InputMethodService() {
             voiceIsStatusPrompt = true
             voiceDisplayText = if (currentLang == Lang.AR) "\u0627\u0636\u063a\u0637 \u0639\u0644\u0649 \u0627\u0644\u0645\u064a\u0643\u0631\u0648\u0641\u0648\u0646 \u0644\u0644\u062a\u062d\u062f\u062b" else "Tap mic to speak"
             uncommittedVoiceText = ""
-            refreshSuggestions()
+            refreshTopBar()
         }
     }
 
@@ -1685,7 +1720,7 @@ class CustomKeyboardService : InputMethodService() {
         voiceDisplayText = ""
         voiceIsStatusPrompt = true
         uncommittedVoiceText = ""
-        refreshSuggestions()
+        refreshTopBar()
     }
 
 
@@ -1744,7 +1779,7 @@ class CustomKeyboardService : InputMethodService() {
             lastPastedClipText = text
             pendingClipText = null
             userStartedTyping = true
-            refreshSuggestions()
+            refreshTopBar()
         }
 
         return container
@@ -1827,7 +1862,7 @@ class CustomKeyboardService : InputMethodService() {
             lastSeenScreenshotUri = uri
             pendingScreenshotUri = null
             userStartedTyping = true
-            refreshSuggestions()
+            refreshTopBar()
         }
 
         return container
@@ -2023,7 +2058,7 @@ class CustomKeyboardService : InputMethodService() {
             }
             clearWordBuffers()
             currentInputConnection?.commitText("${item.text} ", 1)
-            refreshSuggestions()
+            refreshTopBar()
         }
         return tv
     }
@@ -4762,7 +4797,7 @@ class CustomKeyboardService : InputMethodService() {
                                 clearWordBuffers()
                                 val tb = currentInputConnection?.getTextBeforeCursor(4000, 0)
                                 covertManager.handleBackspace(tb)
-                                refreshSuggestions()
+                                refreshTopBar()
                             }
                             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
                         } else {
@@ -4963,7 +4998,7 @@ class CustomKeyboardService : InputMethodService() {
                         // Cursor was moved away from the word being typed - drop the in-progress
                         // suggestion buffer rather than keep suggesting against stale text.
                         clearWordBuffers()
-                        refreshSuggestions()
+                        refreshTopBar()
                     }
                     true
                 }
@@ -5215,7 +5250,7 @@ class CustomKeyboardService : InputMethodService() {
                 shiftOn = false
                 refreshAfterShiftAutoOff()
             } else {
-                refreshSuggestions()
+                refreshTopBar()
             }
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in handleKeyCommit", e)
@@ -5245,7 +5280,7 @@ class CustomKeyboardService : InputMethodService() {
             }
             handleKeyCommit(text, isLetter = false)
             if (wordBuffer.isNotEmpty()) clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in commitSymbol", e)
         }
@@ -5273,7 +5308,7 @@ class CustomKeyboardService : InputMethodService() {
             }
             handleKeyCommit(boundary, isLetter = false)
             clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in commitPunctuationOrSpace", e)
         }
@@ -5297,7 +5332,7 @@ class CustomKeyboardService : InputMethodService() {
         if (!isEmojiAllowedForCurrentField()) return
         handleKeyCommit(emoji, isLetter = false)
         clearWordBuffers()
-        refreshSuggestions()
+        refreshTopBar()
     }
 
     private fun deleteChar() {
@@ -5321,7 +5356,7 @@ class CustomKeyboardService : InputMethodService() {
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
             }
             clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
             return
         }
 
@@ -5369,7 +5404,7 @@ class CustomKeyboardService : InputMethodService() {
                 touchPointBuffer.removeAt(touchPointBuffer.size - 1)
             }
         }
-        refreshSuggestions()
+        refreshTopBar()
     }
 
     private fun onShiftTapped() {
@@ -5543,7 +5578,7 @@ class CustomKeyboardService : InputMethodService() {
                 }
             }
         }
-        refreshSuggestions()
+        refreshTopBar()
     }
 
     private fun sendHardwareEnter(ic: android.view.inputmethod.InputConnection?) {
@@ -5734,7 +5769,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement, isCalculator = true)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
             return true
         }
 
@@ -5758,7 +5793,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement, isCalculator = false)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
             return true
         }
 
@@ -5770,7 +5805,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement, isCalculator = isCalculator)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
             return true
         }
 
@@ -5784,7 +5819,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement + suffix, isCalculator = false)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
             return true
         } else if (after.contains(placeholder)) {
             val idx = after.indexOf(placeholder)
@@ -5796,7 +5831,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, prefixAfterMatch + replacement + suffixAfterMatch, isCalculator = false)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
             return true
         } else if ((before + after).contains(placeholder)) {
             val combined = before + after
@@ -5808,7 +5843,7 @@ class CustomKeyboardService : InputMethodService() {
                 commitTextReliably(ic, replacement, isCalculator = false)
                 lastReplacedValue = replacement
                 clearWordBuffers()
-                refreshSuggestions()
+                refreshTopBar()
                 return true
             }
         }
@@ -5825,7 +5860,7 @@ class CustomKeyboardService : InputMethodService() {
                 commitTextReliably(ic, replacement + suffix, isCalculator = false)
                 lastReplacedValue = replacement
                 clearWordBuffers()
-                refreshSuggestions()
+                refreshTopBar()
                 return true
             } else if (after.contains(lastReplacedValue)) {
                 val idx = after.indexOf(lastReplacedValue)
@@ -5837,7 +5872,7 @@ class CustomKeyboardService : InputMethodService() {
                 commitTextReliably(ic, prefixAfterMatch + replacement + suffixAfterMatch, isCalculator = false)
                 lastReplacedValue = replacement
                 clearWordBuffers()
-                refreshSuggestions()
+                refreshTopBar()
                 return true
             } else if ((before + after).contains(lastReplacedValue)) {
                 val combined = before + after
@@ -5849,7 +5884,7 @@ class CustomKeyboardService : InputMethodService() {
                     commitTextReliably(ic, replacement, isCalculator = false)
                     lastReplacedValue = replacement
                     clearWordBuffers()
-                    refreshSuggestions()
+                    refreshTopBar()
                     return true
                 }
             }
@@ -5862,7 +5897,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement, isCalculator = isCalculator)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshSuggestions()
+            refreshTopBar()
             return true
         }
 
