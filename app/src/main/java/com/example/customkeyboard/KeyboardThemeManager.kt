@@ -225,8 +225,12 @@ object KeyboardThemeManager {
                 pressBg = 0xFFD2D5DC.toInt(),
                 textPrimary = 0xFF1F1F1F.toInt(),
                 textSecondary = 0xFF6B7075.toInt(),
-                accentBg = 0xFFA8C7FA.toInt(),
-                accentText = 0xFF041E49.toInt(),
+                // V3: solid blue Enter #0B57D0 with white glyph (Gboard
+                // light), instead of the pale #A8C7FA Enter Amr saw in
+                // v2. The pale blue stays as shiftActiveBg wash and
+                // suggestionPrimaryBg tint below.
+                accentBg = 0xFF0B57D0.toInt(),
+                accentText = 0xFFFFFFFF.toInt(),
                 shiftActiveBg = 0x46A8C7FA,
                 shiftActiveIcon = 0xFF0B57D0.toInt(),
                 suggestionChipBg = 0xFFF7F8FA.toInt(),
@@ -512,15 +516,16 @@ object KeyboardThemeManager {
             }
 
             THEME_PREMIUM -> if (systemDark) {
-                // Premium dark (spec 2.1): black panel, #3A3A3C keys,
-                // #2C2C2E specials, #0A84FF accent.
+                // Premium dark (spec 2.1, V3: key #38393B to match the
+                // Gboard/Apple dark reference, was #3A3A3C): black panel,
+                // #38393B keys, #2C2C2E specials, #0A84FF accent.
                 ThemePalette(
                     isDark = true,
                     keyboardBg = 0xFF000000.toInt(),
-                    keyBg = 0xFF3A3A3C.toInt(),
+                    keyBg = 0xFF38393B.toInt(),
                     keyStroke = 0xFF48484A.toInt(),
                     specialKeyBg = 0xFF2C2C2E.toInt(),
-                    spacebarBg = 0xFF3A3A3C.toInt(),
+                    spacebarBg = 0xFF38393B.toInt(),
                     pressBg = 0xFF545456.toInt(),
                     textPrimary = 0xFFFFFFFF.toInt(),
                     textSecondary = 0xFFAEAEB2.toInt(),
@@ -573,13 +578,18 @@ object KeyboardThemeManager {
                 )
             }
 
-            // Default THEME_DARK: preserves exact original dark aesthetic
+            // Default THEME_DARK (V3): Gboard/Apple dark blend — black
+            // panel (#000000, was #1E1F21), #38393B letter keys (Gboard
+            // dark / Apple dark), #2C2C2E special keys (was same as
+            // letters, so specials now read as a distinct, quieter row),
+            // light-blue Enter #A8C7FA with dark-navy glyph, exactly as
+            // in the Gboard dark reference. Spacebar stays #38393B.
             else -> ThemePalette(
                 isDark = true,
-                keyboardBg = 0xFF1E1F21.toInt(),
+                keyboardBg = 0xFF000000.toInt(),
                 keyBg = 0xFF38393B.toInt(),
                 keyStroke = 0xFF47494D.toInt(),
-                specialKeyBg = 0xFF38393B.toInt(),
+                specialKeyBg = 0xFF2C2C2E.toInt(),
                 spacebarBg = 0xFF38393B.toInt(),
                 pressBg = 0xFF4D4E52.toInt(),
                 textPrimary = 0xFFFFFFFF.toInt(),
@@ -591,8 +601,8 @@ object KeyboardThemeManager {
                 suggestionChipBg = 0xFF2B2D30.toInt(),
                 suggestionPrimaryBg = 0xFF2B4266.toInt(),
                 suggestionPrimaryText = 0xFFD3E3FD.toInt(),
-                topBarBg = 0xFF1E1F21.toInt(),
-                suggestionBarBg = 0xFF1E1F21.toInt(),
+                topBarBg = 0xFF000000.toInt(),
+                suggestionBarBg = 0xFF000000.toInt(),
                 dividerColor = 0x2DFFFFFF,
                 popupBg = 0xFF32353A.toInt(),
                 popupStroke = null,
@@ -604,15 +614,18 @@ object KeyboardThemeManager {
         }
     }
 
-    // Premium (AREA 1): 6dp rounded / 12dp pill / 2dp sharp, for every
-    // theme (was 8/16/4, with 9dp for Material You / Pixel Expressive and
-    // 6dp for liquid glass). The radius no longer changes when the user
-    // switches theme; `themeMode` is kept so callers do not change.
+    // V3 (2026-12-01, reference-driven): 11dp rounded / 20dp pill /
+    // 2dp sharp, for every theme. Amr's references (Gboard dark, Apple
+    // light/dark) all show rounder keys than v2's 6dp — ~10-12dp on a
+    // ~52dp key, still rectangular, not pill. The radius no longer
+    // changes when the user switches theme; `themeMode` is kept so
+    // callers do not change. Key POSITIONS, weights and language grids
+    // are untouched — this is look only.
     fun getKeyRadiusDp(themeMode: String, keyShape: String): Int {
         return when (keyShape) {
-            SHAPE_EXPRESSIVE_PILL -> 12
+            SHAPE_EXPRESSIVE_PILL -> 20
             SHAPE_SHARP -> 2
-            else -> 6
+            else -> 11
         }
     }
 

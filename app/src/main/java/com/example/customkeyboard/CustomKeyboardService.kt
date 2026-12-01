@@ -166,6 +166,11 @@ class CustomKeyboardService : InputMethodService() {
     // Premium (AREA 1): 24dp icon glyphs (shift / backspace / globe / Enter).
     private val ICON_GLYPH_DP = 24
     private val KEY_INSET_V_DP = 3
+    // V3: soft bottom shadow depth (1dp) — the Gboard/Apple references
+    // show keys sitting slightly raised, with a faint shadow at the
+    // bottom edge. Applied in keyBackground() as a dark layer peeking
+    // 1dp out under the key face; no elevation API is used (IME views).
+    private val KEY_SHADOW_DP = 1
     // Premium (AREA 1): top corners of the keyboard PANEL itself (18dp).
     private val PANEL_TOP_RADIUS_DP = 18
 
@@ -201,8 +206,9 @@ class CustomKeyboardService : InputMethodService() {
 
     // Fix 2: width of the fade at the right edge of the suggestion area
     // (the HorizontalScrollView's own fading edge). Not a hard-coded
-    // end-padding for the icons — the icon cluster width is measured by
-    // the layout (4 x 40dp targets + gaps), see buildTopBar().
+    // end-padding for the icons — the icon clusters' widths are measured
+    // by the layout (V3: 1 mic on the left, 2 icons on the right),
+    // see buildTopBar().
     private val SUGGESTION_FADE_WIDTH_DP = 28
 
     // Premium (AREA 1): 20 / 22 / 24 / 27sp. The old wide-Arabic size
@@ -933,8 +939,8 @@ class CustomKeyboardService : InputMethodService() {
      * Premium (AREA 1) — PANEL TOP CORNERS (confirmed by Amr 2026-12-01):
      * rounds the TOP corners of the keyboard panel / root view itself
      * (18dp, topLeft/topRight only); bottom corners stay square/flush, as
-     * normal for an IME. This is NOT the keys (they keep their own 6dp
-     * radius) and NOT the host app's message input field. Implemented by
+     * normal for an IME. This is NOT the keys (they keep their own
+     * 11dp radius, V3) and NOT the host app's message input field. Implemented by
      * painting the root background as a top-rounded GradientDrawable; the
      * window decor view is transparent (see applyWindowChrome) so the
      * square window does not show through the rounded corners. Child views
@@ -1150,19 +1156,22 @@ class CustomKeyboardService : InputMethodService() {
     // ---------- top bar: ONE single row (Fix 2) ----------
     //
     // Amr's correction (2026-12-01): the v2 two-row split was wrong.
-    // The bar is ONE row again, ~46dp at Normal, exactly as before v2:
-    //   [ suggestions (left, scrolling) | fade | mic emoji clipboard settings (right) ]
+    // The bar is ONE row again, ~46dp at Normal, exactly as before v2.
+    // V3 (2026-12-01): mic on the LEFT, suggestions in the middle,
+    // clipboard + settings on the RIGHT; the emoji icon is removed
+    // from this row (emoji stays on the bottom row + emoji panel):
+    //   [ mic | suggestions (scrolling) | fade | clipboard settings ]
     //
     // How the old overlap bug is fixed properly this time (no overlay,
     // no hard-coded 145dp):
     //   * The row is a plain horizontal LinearLayout — NOT a FrameLayout
     //     overlay. The suggestion scroll area is a HorizontalScrollView
     //     with layout weight 1, so its width is MEASURED by the layout:
-    //     screen width minus the icon cluster. It physically cannot
-    //     extend under the icons, because it ends where they begin.
-    //   * The icon cluster is 4 x 40dp touch targets + 8dp gaps
-    //     (4*40 + 4*8 = 192dp) plus the row's 6dp end padding — that
-    //     is the measured right-hand reserve, not a guessed constant.
+    //     screen width minus the two fixed icon clusters. It physically
+    //     cannot extend under the icons, because it ends where they begin.
+    //   * The icon clusters are 40dp touch targets + 8dp gaps (1 mic on
+    //     the left, 2 icons on the right) plus the row's 6dp padding —
+    //     that is the measured reserve, not a guessed constant.
     //   * The fade is the scroll view's OWN horizontal fading edge
     //     (28dp, SUGGESTION_FADE_WIDTH_DP), drawn by Android over the
     //     scroll content at the edge nearest the icons. It appears
@@ -1326,9 +1335,32 @@ class CustomKeyboardService : InputMethodService() {
         }
         chips.forEach { container.addView(it) }
         scroll.addView(container)
+
+        // V3 (Amr, 2026-12-01): mic on the LEFT of the same row, and
+        // clipboard + settings on the RIGHT. The emoji icon is REMOVED
+        // from this row entirely — emoji access stays on the bottom row
+        // (long-press the comma key) and in the emoji panel. Layout:
+        //   [ mic | suggestions (fading) | clipboard  settings ]
+        // The row is forced LTR, so mic stays left and the other two
+        // stay right in both English and Arabic. The suggestion scroll
+        // (weight 1) sits between the two fixed clusters, so its width
+        // is measured by the layout and it physically cannot extend
+        // under either cluster; the 28dp fading edge still fades a long
+        // word out before the right-hand icons.
+        val micCluster = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(bgColor())
+        }
+        micCluster.addView(topBarIconButton(R.drawable.ic_mic, "Voice Typing") { triggerVoiceInput() })
+        row.addView(micCluster)
         row.addView(scroll)
 
-        // Icon cluster, on the right, in the same row. Solid bgColor()
+        // Right-hand cluster, on the same row. Solid bgColor()
         // (== keyboardBg in every palette) so no suggestion can ever
         // show through behind an icon; same colour as the root, so the
         // cluster does not read as a separate band.
@@ -1341,10 +1373,6 @@ class CustomKeyboardService : InputMethodService() {
             )
             setBackgroundColor(bgColor())
         }
-        icons.addView(topBarIconButton(R.drawable.ic_mic, "Voice Typing") { triggerVoiceInput() })
-        icons.addView(topBarIconButton(R.drawable.ic_emoji_toolbar, "Emojis") {
-            switchMode(if (currentMode == Mode.EMOJI) Mode.LETTERS else Mode.EMOJI)
-        })
         icons.addView(topBarIconButton(R.drawable.ic_clipboard, "Clipboard") { switchMode(Mode.CLIPBOARD) })
         icons.addView(topBarIconButton(R.drawable.ic_settings, "Settings") {
             val intent = android.content.Intent(this, MainActivity::class.java).apply {
@@ -1357,8 +1385,9 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     // One toolbar icon: 24dp glyph on a 40dp touch target, 8dp gap to
-    // the next icon. Four of these + the row padding are the measured
-    // right-hand reserve in buildTopBar() — never a hard-coded constant.
+    // the next icon. V3: three of these in total on the row (mic left,
+    // clipboard + settings right) — the clusters' widths are measured
+    // by the layout in buildTopBar(), never a hard-coded constant.
     private fun topBarIconButton(drawableResId: Int, contentDesc: String, onClick: () -> Unit): View {
         val touch = dp(40)
         val pad = dp(8)
@@ -4599,8 +4628,8 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     /** Premium (AREA 1): Enter has the SAME radius as every other key
-     *  (KEY_RADIUS_DP, 6dp) — solid accent bg, white 24dp glyph. No pill,
-     *  ever. Drawn with a hand-built glyph (no bitmap assets). */
+     *  (KEY_RADIUS_DP, 11dp in V3) — solid accent bg, white 24dp glyph.
+     *  No pill, ever. Drawn with a hand-built glyph (no bitmap assets). */
     private fun makeEnterKey(weight: Float): View {
         val resting = keyBackground(accentColor(), KEY_RADIUS_DP)
         val container = FrameLayout(this).apply {
@@ -5043,22 +5072,54 @@ class CustomKeyboardService : InputMethodService() {
             null
         }
         val base = roundedDrawable(color, radiusDp, stroke)
+        // V3: soft bottom shadow — a dark rounded layer behind the key
+        // face, pushed 1dp down, with the face lifted 1dp, so a 1dp
+        // shadow strip shows at the bottom edge (Gboard/Apple depth).
+        // Skipped for transparent keys, where a shadow would float on
+        // nothing. Stronger in dark (~35% black) than in light (~16%).
+        val useShadow = color != Color.TRANSPARENT
+        val shadow = if (useShadow) {
+            GradientDrawable().apply {
+                setColor(if (isDarkMode()) Color.argb(90, 0, 0, 0) else Color.argb(40, 0, 0, 0))
+                cornerRadius = dp(radiusDp).toFloat()
+            }
+        } else null
         // Premium (AREA 1): wire getGlassHighlightColor() in — a 1dp soft
         // white top highlight on the key, only while liquid-glass
         // translucency is active (opacity < 100) and the key is not
         // transparent. minSdk 24, so LayerDrawable.setLayerGravity /
         // setLayerHeight (API 23+) are safe.
-        val drawable: Drawable = if (getKeyboardOpacityPercent() < 100 && color != Color.TRANSPARENT) {
-            val highlight = GradientDrawable().apply {
-                setColor(KeyboardThemeManager.getGlassHighlightColor())
-            }
-            LayerDrawable(arrayOf(base, highlight)).apply {
-                setLayerGravity(1, Gravity.TOP)
-                setLayerHeight(1, dp(1))
-                setLayerInset(1, dp(radiusDp / 2), 0, dp(radiusDp / 2), 0)
-            }
-        } else {
+        val useGlassHighlight = getKeyboardOpacityPercent() < 100 && color != Color.TRANSPARENT
+        val drawable: Drawable = if (shadow == null && !useGlassHighlight) {
             base
+        } else {
+            val layers = mutableListOf<Drawable>()
+            if (shadow != null) layers.add(shadow)
+            layers.add(base)
+            if (useGlassHighlight) {
+                layers.add(GradientDrawable().apply {
+                    setColor(KeyboardThemeManager.getGlassHighlightColor())
+                })
+            }
+            LayerDrawable(layers.toTypedArray()).apply {
+                if (shadow != null) {
+                    setLayerInset(0, 0, dp(KEY_SHADOW_DP), 0, 0)
+                    setLayerInset(1, 0, 0, 0, dp(KEY_SHADOW_DP))
+                }
+                if (useGlassHighlight) {
+                    // The highlight is always the last layer added.
+                    val highlightIndex = layers.size - 1
+                    setLayerGravity(highlightIndex, Gravity.TOP)
+                    setLayerHeight(highlightIndex, dp(1))
+                    setLayerInset(
+                        highlightIndex,
+                        dp(radiusDp / 2),
+                        0,
+                        dp(radiusDp / 2),
+                        if (shadow != null) dp(KEY_SHADOW_DP) else 0
+                    )
+                }
+            }
         }
         return InsetDrawable(drawable, dp(insetHDp), dp(insetVDp), dp(insetHDp), dp(insetVDp))
     }
