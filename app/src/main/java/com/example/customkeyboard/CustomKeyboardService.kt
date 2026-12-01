@@ -21,10 +21,10 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.InsetDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.StateListDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
@@ -46,6 +46,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.widget.FrameLayout
+import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -55,6 +56,9 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
+import androidx.emoji2.emoji2.BundledEmojiCompatConfig
+import androidx.emoji2.emoji2.EmojiCompat
+import java.text.BreakIterator
 import kotlin.math.abs
 
 class CustomKeyboardService : InputMethodService() {
@@ -91,6 +95,9 @@ class CustomKeyboardService : InputMethodService() {
     private lateinit var rootOverlayContainer: FrameLayout
     private lateinit var rootContainer: LinearLayout
     private lateinit var topBarContainer: ViewGroup
+    // Area 2: the two rows inside topBarContainer, refreshed independently.
+    private lateinit var toolbarRow: ViewGroup
+    private lateinit var suggestionStrip: ViewGroup
     private var keyPopupManager: KeyPopupPreviewManager? = null
     private lateinit var prefs: SharedPreferences
     private lateinit var clipboardManager: ClipboardManager
@@ -136,6 +143,12 @@ class CustomKeyboardService : InputMethodService() {
         return prefs.getBoolean("show_emoji_row", false)
     }
 
+    // Premium (AREA 1): optional tiny language label on the spacebar.
+    // Default false: the spacebar is blank.
+    private fun showSpacebarLabel(): Boolean {
+        return prefs.getBoolean("show_spacebar_label", false)
+    }
+
     private fun showKeyBorders(): Boolean {
         return prefs.getBoolean("show_key_borders", true)
     }
@@ -151,60 +164,72 @@ class CustomKeyboardService : InputMethodService() {
         get() = KeyboardThemeManager.getSpecialKeyRadiusDp(getThemeMode(), getKeyShape())
 
     private val PILL_RADIUS_DP = 24
-    private val ICON_GLYPH_DP = 30
-    private val KEY_INSET_V_DP = 4
-    private val baselineArabicLetters = setOf("\u0637", "\u0643", "\u0641", "\u062b", "\u0627", "\u0629", "\u0638", "\u062f", "\u0628", "\u062a", "\u0630", "\u0647", "\u0621")
-    // Wide/descender Arabic letters whose sweeping tails, deep bowls, or bottom dots require optical proportional sizing
-    private val wideArabicLetters = setOf("\u0635", "\u0636", "\u0633", "\u0634", "\u064a", "\u0649", "\u0626")
+    // Premium (AREA 1): 24dp icon glyphs (shift / backspace / globe / Enter).
+    private val ICON_GLYPH_DP = 24
+    private val KEY_INSET_V_DP = 3
+    // Premium (AREA 1): top corners of the keyboard PANEL itself (18dp).
+    private val PANEL_TOP_RADIUS_DP = 18
 
+    // Premium (AREA 1): uniform 3dp horizontal inset on every key, so the
+    // visible gap is 6dp on both axes (vertical inset is KEY_INSET_V_DP = 3).
+    // The button_width pref no longer changes the gap.
     private fun getKeyInsetHDp(): Int {
-        return when (prefs.getString("button_width", "wide")) {
-            "standard" -> 2
-            else -> if (isPixelExpressiveLayout()) 2 else 1 // "wide" default: wider buttons; Pixel Expressive adds airy breathing room
-        }
+        return 3
     }
 
+    // Premium (AREA 1): row heights 46 / 52 / 56 / 62dp (was 44 / 48 / 54 / 60).
     private fun getRowHeightDp(): Int {
         return when (prefs.getString("keyboard_height", "normal")) {
-            "compact" -> 44
-            "tall" -> 54
-            "extra_tall" -> 60
-            else -> 48
+            "compact" -> 46
+            "tall" -> 56
+            "extra_tall" -> 62
+            else -> 52
         }
     }
 
-    private fun getTopBarHeightDp(): Int {
+    // Area 2: the toolbar row is a fixed 40dp (Premium spec §2.4); the
+    // suggestion strip scales with the keyboard-height pref. The old
+    // getTopBarHeightDp() (one height for the whole bar) is deleted.
+    private val TOOLBAR_HEIGHT_DP = 40
+
+    private fun getSuggestionStripHeightDp(): Int {
         return when (prefs.getString("keyboard_height", "normal")) {
-            "compact" -> 42
-            "tall" -> 50
-            "extra_tall" -> 54
-            else -> 46
+            "compact" -> 40
+            "tall" -> 48
+            "extra_tall" -> 52
+            else -> 44
         }
     }
 
+    // Premium (AREA 1): 20 / 22 / 24 / 27sp. The old wide-Arabic size
+    // tweaks and the +1sp system-font bump are deleted: the size is now
+    // exact, and computeEffectiveKeyFontSize() caps both languages at the
+    // same safe width/height instead. `label` / `isArabic` are kept so
+    // existing callers do not change.
     private fun getLetterFontSize(label: String? = null, isArabic: Boolean = (currentLang == Lang.AR)): Float {
-        val isSystemFont = prefs.getString("font_style", "bold") == "system"
-        val isWide = isArabic && label != null && label in wideArabicLetters
-        val baseSize = when (prefs.getString("key_font_size", "normal")) {
-            "small" -> if (isWide) 18.5f else 19f
-            "large" -> if (isWide) 24.5f else 26.5f
-            "extra_large" -> if (isWide) 25.5f else 30.5f
-            else -> if (isWide) 22f else 23f
+        return when (prefs.getString("key_font_size", "normal")) {
+            "small" -> 20f
+            "large" -> 24f
+            "extra_large" -> 27f
+            else -> 22f
         }
-        return if (isSystemFont) baseSize + (if (isWide) 0.5f else 1f) else baseSize
     }
 
     /**
      * Dynamically verifies that a key's letter fits completely inside the key's printable area
      * across any screen width, font scale, or key-inset setting without clipping any glyph strokes.
      */
+    // Premium (AREA 1): the safe-size cap now applies to BOTH languages
+    // (was Arabic-only). `totalUnits` is the row's grid width (10 English
+    // / symbols, 11 Arabic) so the estimated key width is right per row.
     private fun computeEffectiveKeyFontSize(
         label: String,
         baseFontSize: Float,
         isArabic: Boolean,
-        weight: Float
+        weight: Float,
+        totalUnits: Float = if (isArabic) 11f else 10f
     ): Float {
-        if (!isArabic || label.isEmpty()) return baseFontSize
+        if (label.isEmpty()) return baseFontSize
         return try {
             val testPaint = TextPaint().apply {
                 typeface = getKeyTypeface()
@@ -219,8 +244,7 @@ class CustomKeyboardService : InputMethodService() {
             val textHeight = metrics.descent - metrics.ascent
 
             val screenWidthPx = resources.displayMetrics.widthPixels
-            // In standard Arabic phone layouts, letter rows contain 11 keys across
-            val estKeyWidthPx = (screenWidthPx / 11f) * weight
+            val estKeyWidthPx = (screenWidthPx / totalUnits) * weight
             val hInset = dp(getKeyInsetHDp())
             // Safe horizontal printable width inside the key background with padding
             val safeWidthPx = estKeyWidthPx - (hInset * 2 + dpF(3.5f))
@@ -240,46 +264,40 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
+    // Premium (AREA 1): suggestions 16sp regular at Normal (was 17sp).
     private fun getSuggestionFontSize(): Float {
-        val isSystemFont = prefs.getString("font_style", "bold") == "system"
-        val baseSize = when (prefs.getString("key_font_size", "normal")) {
-            "small" -> 15f
-            "large" -> 19.5f
-            "extra_large" -> 22f
-            else -> 17f
+        return when (prefs.getString("key_font_size", "normal")) {
+            "small" -> 14f
+            "large" -> 18f
+            "extra_large" -> 20f
+            else -> 16f
         }
-        return if (isSystemFont) baseSize + 1f else baseSize
     }
 
+    // Premium (AREA 1): symbols 22sp regular at Normal (was 22.5sp).
     private fun getSymbolFontSize(): Float {
-        val isSystemFont = prefs.getString("font_style", "bold") == "system"
-        val baseSize = when (prefs.getString("key_font_size", "normal")) {
+        return when (prefs.getString("key_font_size", "normal")) {
             "small" -> 18f
             "large" -> 26f
             "extra_large" -> 30f
-            else -> 22.5f
+            else -> 22f
         }
-        return if (isSystemFont) baseSize + 1.5f else baseSize
     }
 
+    // Premium (AREA 1): special keys 14sp regular at Normal (was 15sp bold).
     private fun getSpecialKeyFontSize(): Float {
-        val isSystemFont = prefs.getString("font_style", "bold") == "system"
-        val baseSize = when (prefs.getString("key_font_size", "normal")) {
+        return when (prefs.getString("key_font_size", "normal")) {
             "small" -> 13.5f
             "large" -> 17.5f
             "extra_large" -> 20f
-            else -> 15f
+            else -> 14f
         }
-        return if (isSystemFont) baseSize + 1f else baseSize
     }
 
+    // Premium (AREA 1): hints are always 8sp (alpha 0.50, secondary
+    // colour — set where the hint view is built, in makeKey()).
     private fun getHintFontSize(isArabic: Boolean = (currentLang == Lang.AR)): Float {
-        return when (prefs.getString("key_font_size", "normal")) {
-            "small" -> if (isArabic) 6.5f else 7.0f
-            "large" -> if (isArabic) 8.0f else 8.5f
-            "extra_large" -> if (isArabic) 8.5f else 9.5f
-            else -> if (isArabic) 7.5f else 8.0f
-        }
+        return 8f
     }
 
     private fun getEmojiFontSize(): Float {
@@ -294,6 +312,65 @@ class CustomKeyboardService : InputMethodService() {
     private val commonEmojis = listOf("\uD83D\uDE00", "\uD83D\uDE02", "\u2764\ufe0f", "\uD83D\uDC4D", "\uD83D\uDE4F", "\uD83D\uDD25", "\uD83D\uDE0A", "\uD83C\uDF89", "\uD83D\uDC40", "\u2705", "\uD83D\uDE09", "\uD83D\uDCAF")
     private var currentEmojiCategory: String = "Smileys"
 
+    // ---------- AREA 3 (Emoji) state & helpers ----------
+
+    // Vertical emoji-panel scroll state. Saved on every category tap so
+    // switching category never resets the scroll position; also restored
+    // when render() rebuilds the panel (theme change, mode switch, ...).
+    private var emojiPanelScrollView: ScrollView? = null
+    private var emojiPanelGrid: GridLayout? = null
+    private var emojiPanelScrollY: Int = 0
+    private val emojiCategoryUnderlines = mutableMapOf<String, View>()
+
+    // Emoji panel geometry (AREA 3): 7 columns, 42dp cells, 6dp gaps
+    // (3dp margin on each side of a cell), 4 rows visible, category bar 40dp.
+    private val EMOJI_GRID_COLUMNS = 7
+    private val EMOJI_CELL_DP = 42
+    private val EMOJI_CELL_MARGIN_DP = 3
+    private val EMOJI_GRID_VISIBLE_ROWS = 4
+    private val EMOJI_CATEGORY_BAR_DP = 40
+    private val EMOJI_CATEGORY_UNDERLINE_DP = 2
+
+    /**
+     * Field-type gating (AREA 3): emoji must not be offered or inserted in
+     * password, number, phone, or email fields. Falls back to plain
+     * behaviour (no emoji row / panel / suggestion; emoji taps are ignored).
+     * Defaults to allowed when there is no editor info (e.g. no field focused).
+     */
+    private fun isEmojiAllowedForCurrentField(): Boolean {
+        val info = currentActiveEditorInfo ?: currentInputEditorInfo ?: return true
+        val inputType = info.inputType
+        val inputClass = inputType and InputType.TYPE_MASK_CLASS
+        if (inputClass == InputType.TYPE_CLASS_NUMBER ||
+            inputClass == InputType.TYPE_CLASS_PHONE ||
+            inputClass == InputType.TYPE_CLASS_DATETIME
+        ) return false
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        return when (variation) {
+            InputType.TYPE_TEXT_VARIATION_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD,
+            InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS,
+            InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS -> false
+            else -> true
+        }
+    }
+
+    /**
+     * Display text for an emoji key/chip: EmojiCompat-processed when the
+     * bundled font loaded, otherwise the raw string (system font fallback).
+     * Only affects rendering — the text committed to the editor is always
+     * the raw emoji string (see commitEmoji).
+     */
+    private fun emojiDisplayText(emoji: String): CharSequence {
+        return try {
+            val compat = EmojiCompat.get()
+            if (compat.loadState == EmojiCompat.LOAD_STATE_SUCCEEDED) compat.process(emoji) else emoji
+        } catch (e: Exception) {
+            emoji
+        }
+    }
+
     private val systemClipListener = ClipboardManager.OnPrimaryClipChangedListener {
         val clip = clipboardManager.primaryClip
         if (clip != null && clip.itemCount > 0) {
@@ -304,7 +381,7 @@ class CustomKeyboardService : InputMethodService() {
                 pendingScreenshotTime = System.currentTimeMillis()
                 lastSeenScreenshotUri = null
                 if (!userStartedTyping) {
-                    refreshTopBar()
+                    refreshSuggestions()
                 }
             } else {
                 val text = item.coerceToText(this).toString()
@@ -314,7 +391,7 @@ class CustomKeyboardService : InputMethodService() {
                     pendingClipTime = System.currentTimeMillis()
                     lastPastedClipText = null
                     if (!userStartedTyping) {
-                        refreshTopBar()
+                        refreshSuggestions()
                     }
                 }
             }
@@ -375,7 +452,7 @@ class CustomKeyboardService : InputMethodService() {
                                 pendingScreenshotUri = uri
                                 pendingScreenshotTime = dateAddedSec * 1000
                                 if (!userStartedTyping) {
-                                    refreshTopBar()
+                                    refreshSuggestions()
                                 }
                             }
                         }
@@ -420,7 +497,7 @@ class CustomKeyboardService : InputMethodService() {
             pendingClipText = null
             pendingScreenshotUri = null
             if (hadPending) {
-                refreshTopBar()
+                refreshSuggestions()
             }
         }
     }
@@ -448,7 +525,8 @@ class CustomKeyboardService : InputMethodService() {
         when (key) {
             "key_font_size", "font_style", "keyboard_height", "theme_override", "button_width", "key_popup_preview",
             "show_number_row", "show_key_borders", "key_shape", "keyboard_layout_style",
-            "custom_theme_color", "keyboard_opacity_percent", "show_emoji_row" -> {
+            "custom_theme_color", "keyboard_opacity_percent", "show_emoji_row",
+            "show_spacebar_label" -> {
                 if (::rootContainer.isInitialized) {
                     render()
                 }
@@ -503,6 +581,14 @@ class CustomKeyboardService : InputMethodService() {
             success
         }
         Dictionary.init(this)
+        // AREA 3 (Emoji): EmojiCompat with the bundled font — fully offline /
+        // on-device, no download, no network. If init fails, emoji keys fall
+        // back to the system font via emojiDisplayText().
+        try {
+            EmojiCompat.init(BundledEmojiCompatConfig(this))
+        } catch (e: Exception) {
+            android.util.Log.w("CustomKeyboard", "EmojiCompat init failed; using system emoji font", e)
+        }
         registerScreenshotObserver()
         checkRecentScreenshot()
     }
@@ -613,7 +699,10 @@ class CustomKeyboardService : InputMethodService() {
         if (!::rootContainer.isInitialized || rootContainer.childCount == 0 || modeChanged) {
             render()
         } else {
-            refreshTopBar()
+            // New field: toolbar state and suggestion content may both have
+            // changed, so refresh both rows (the only two-row call site).
+            refreshToolbar()
+            refreshSuggestions()
             refreshEnterKey(info)
         }
     }
@@ -644,7 +733,7 @@ class CustomKeyboardService : InputMethodService() {
             if (prevWord.isNotEmpty()) {
                 lastCommittedWord = prevWord
             }
-            refreshTopBar()
+            refreshSuggestions()
         }
     }
 
@@ -654,7 +743,9 @@ class CustomKeyboardService : InputMethodService() {
     private var pixelSansTypeface: Typeface? = null
 
     private fun getThemeMode(): String {
-        return prefs.getString("theme_override", "dark") ?: "dark"
+        // Premium (AREA 1): "premium" is the default for new installs.
+        // Existing users keep their stored pick (a stored "dark" still wins).
+        return prefs.getString("theme_override", "premium") ?: "premium"
     }
 
     private fun refreshActivePalette(): KeyboardThemeManager.ThemePalette {
@@ -715,9 +806,6 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun enterIconColor(): Int = currentPalette().accentText
 
-    /** A translucent or tonal wash of the accent color, used as the shift key's background while active. */
-    private fun accentTintColor(): Int = currentPalette().shiftActiveBg
-
     private fun shiftActiveIconColor(): Int = currentPalette().shiftActiveIcon
 
     private fun getOrLoadPixelSansTypeface(): Typeface {
@@ -731,8 +819,21 @@ class CustomKeyboardService : InputMethodService() {
         return loaded
     }
 
+    /**
+     * Premium (AREA 1): the effective font style. When the user never picked
+     * a font (no stored `font_style` pref) and the theme is Premium, the
+     * default is "system" (regular) instead of "bold". A stored pick always
+     * wins, for every theme.
+     */
+    private fun getFontStyle(): String {
+        if (prefs.contains("font_style")) {
+            return prefs.getString("font_style", "bold") ?: "bold"
+        }
+        return if (getThemeMode() == KeyboardThemeManager.THEME_PREMIUM) "system" else "bold"
+    }
+
     private fun getKeyTypeface(): Typeface {
-        return when (prefs.getString("font_style", "bold")) {
+        return when (getFontStyle()) {
             "system" -> Typeface.DEFAULT
             "pixel_sans" -> getOrLoadPixelSansTypeface()
             else -> Typeface.DEFAULT_BOLD
@@ -740,7 +841,7 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun toggleFontStyle() {
-        val current = prefs.getString("font_style", "bold") ?: "bold"
+        val current = getFontStyle()
         val newStyle = when (current) {
             "bold" -> "pixel_sans"
             "pixel_sans" -> "system"
@@ -759,7 +860,10 @@ class CustomKeyboardService : InputMethodService() {
     private fun applyWindowChrome() {
         val win = window?.window
         win?.navigationBarColor = bgColor()
-        win?.decorView?.setBackgroundColor(bgColor())
+        // Premium (AREA 1): the decor view stays transparent so the rounded
+        // top corners of the panel (applyPanelTopCorners) actually show the
+        // app behind them instead of a square slab of keyboard colour.
+        win?.decorView?.setBackgroundColor(Color.TRANSPARENT)
     }
 
     // ---------- view construction ----------
@@ -797,15 +901,34 @@ class CustomKeyboardService : InputMethodService() {
         return rootOverlayContainer
     }
 
+    /**
+     * Premium (AREA 1) — PANEL TOP CORNERS (confirmed by Amr 2026-12-01):
+     * rounds the TOP corners of the keyboard panel / root view itself
+     * (18dp, topLeft/topRight only); bottom corners stay square/flush, as
+     * normal for an IME. This is NOT the keys (they keep their own 6dp
+     * radius) and NOT the host app's message input field. Implemented by
+     * painting the root background as a top-rounded GradientDrawable; the
+     * window decor view is transparent (see applyWindowChrome) so the
+     * square window does not show through the rounded corners. Child views
+     * cannot overpaint the corners: every key background is inset >= 3dp
+     * and the root padding is 4dp.
+     */
+    private fun applyPanelTopCorners() {
+        val r = dpF(PANEL_TOP_RADIUS_DP.toFloat())
+        rootContainer.background = GradientDrawable().apply {
+            setColor(bgColor())
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
+    }
+
     private fun render() {
         refreshActivePalette()
         applyWindowChrome()
         keyPopupManager?.applyTheme()
         keyPopupManager?.isEnabled = prefs.getBoolean("key_popup_preview", true)
         rootContainer.removeAllViews()
-        rootContainer.setBackgroundColor(bgColor())
-        val sidePadDp = if (isPixelExpressiveLayout()) 3 else 1
-        rootContainer.setPadding(dp(sidePadDp), dp(3), dp(sidePadDp), dp(4))
+        applyPanelTopCorners()
+        rootContainer.setPadding(dp(4), dp(4), dp(4), dp(6))
 
         topBarContainer = buildTopBar()
         rootContainer.addView(topBarContainer)
@@ -816,7 +939,7 @@ class CustomKeyboardService : InputMethodService() {
         // above the full emoji panel / clipboard / numbers views. Default off.
         // Note: refreshAfterShiftAutoOff() also re-adds this strip
         // (coordinator fix, 2026-11-30), so it survives shift auto-off.
-        if (showEmojiRow() && currentMode == Mode.LETTERS) {
+        if (showEmojiRow() && isEmojiAllowedForCurrentField() && currentMode == Mode.LETTERS) {
             rootContainer.addView(buildEmojiRow())
         }
 
@@ -858,14 +981,31 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
-    private fun refreshTopBar() {
+    // Area 2: the old refreshTopBar rebuilt the whole top bar (toolbar +
+    // suggestions) on every keystroke, which is also what made the bar
+    // flip-flop between the 7-icon toolbar and the suggestion overlay.
+    // The two rows are now refreshed independently, and each call site
+    // refreshes only the row whose content actually changed.
+    private fun refreshToolbar() {
         if (!::topBarContainer.isInitialized || !::rootContainer.isInitialized) return
-        val index = rootContainer.indexOfChild(topBarContainer)
+        if (!::toolbarRow.isInitialized) return
+        val index = topBarContainer.indexOfChild(toolbarRow)
         if (index < 0) return
-        val newBar = buildTopBar()
-        rootContainer.removeViewAt(index)
-        rootContainer.addView(newBar, index)
-        topBarContainer = newBar
+        val newRow = buildToolbarRow()
+        topBarContainer.removeViewAt(index)
+        topBarContainer.addView(newRow, index)
+        toolbarRow = newRow
+    }
+
+    private fun refreshSuggestions() {
+        if (!::topBarContainer.isInitialized || !::rootContainer.isInitialized) return
+        if (!::suggestionStrip.isInitialized) return
+        val index = topBarContainer.indexOfChild(suggestionStrip)
+        if (index < 0) return
+        val newStrip = buildSuggestionStrip()
+        topBarContainer.removeViewAt(index)
+        topBarContainer.addView(newStrip, index)
+        suggestionStrip = newStrip
     }
 
     // Rebuilds only the suggestion bar and the letter/number rows (for shift-state
@@ -877,7 +1017,7 @@ class CustomKeyboardService : InputMethodService() {
     // frames were also why key-preview popups sometimes read a not-yet-laid-out
     // key position and rendered bunched up at the top instead of above the key.
     private fun refreshAfterShiftAutoOff() {
-        refreshTopBar()
+        refreshSuggestions()
         if (currentMode != Mode.LETTERS) return
         if (!::topBarContainer.isInitialized || !::rootContainer.isInitialized) return
         val topBarIndex = rootContainer.indexOfChild(topBarContainer)
@@ -888,7 +1028,7 @@ class CustomKeyboardService : InputMethodService() {
             rootContainer.removeViewAt(i)
         }
         var insertAt = topBarIndex + 1
-        if (showEmojiRow()) {
+        if (showEmojiRow() && isEmojiAllowedForCurrentField()) {
             rootContainer.addView(buildEmojiRow(), insertAt++)
         }
         if (currentLang == Lang.AR) {
@@ -909,6 +1049,9 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun switchMode(mode: Mode) {
+        // AREA 3: never open the emoji panel in a gated field type
+        // (password / number / phone / email) — stay in the current mode.
+        if (mode == Mode.EMOJI && !isEmojiAllowedForCurrentField()) return
         if (mode == Mode.NUMBERS || mode == Mode.SYMBOLS) {
             lastAltMode = mode
             try {
@@ -989,180 +1132,221 @@ class CustomKeyboardService : InputMethodService() {
 
     // ---------- top bar: suggestions / common emojis / clipboard / settings ----------
 
+    // ---------- top bar: toolbar row + suggestion strip (Area 2) ----------
+    //
+    // Two separate solid rows, always in this order:
+    //   (a) toolbar row — 40dp, ALWAYS present, max 4 icons (mic, emoji,
+    //       clipboard, settings), 24dp glyphs, 8dp gaps, fixed-width group.
+    //       In CLIPBOARD mode it becomes the clipboard header (back /
+    //       "Clipboard History" / delete) instead.
+    //   (b) suggestion strip — 1dp divider + 44dp strip (scales with the
+    //       keyboard-height pref), up to 3 centred suggestion chips on a
+    //       solid opaque background. Visible in LETTERS mode (even when
+    //       empty, so the keyboard height never jumps while typing) and
+    //       while voice typing; hidden in the other modes, where there are
+    //       no suggestions to show.
+    // The rows never swap places: the toolbar never disappears when
+    // suggestions appear, and the strip never slides under the icons —
+    // the strip is a plain sibling of the toolbar, not an overlay.
+    // The old FrameLayout overlay (buildSuggestionsTopBar), the 26dp fade
+    // view and the 145dp hard-coded end padding are deleted.
+
     private fun buildTopBar(): ViewGroup {
-        val isArabic = currentLang == Lang.AR
-        val typingContext = getActiveTypingContext()
-        val activeTouchPoints = if (touchPointBuffer.size == typingContext.currentWord.length) {
-            touchPointBuffer.toList()
-        } else {
-            emptyList()
-        }
-        val contextualSuggestions = if (currentMode == Mode.LETTERS) {
-            Dictionary.getContextualSuggestions(
-                currentWord = typingContext.currentWord,
-                previousWords = typingContext.previousWords,
-                isArabic = isArabic,
-                limit = 6,
-                touchPoints = activeTouchPoints
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
             )
-        } else emptyList()
-
-        val hasPendingMedia = !userStartedTyping && wordBuffer.isEmpty() && (pendingClipText != null || pendingScreenshotUri != null)
-
-        return when {
-            isVoiceListening -> {
-                LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getTopBarHeightDp()))
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), 0, dp(6), dp(2))
-                    addView(buildVoiceTypingBar())
-                }
-            }
-            currentMode == Mode.CLIPBOARD -> {
-                LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getTopBarHeightDp()))
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), 0, dp(6), dp(2))
-                    addView(iconButton(R.drawable.ic_arrow_back, "Back") { switchMode(Mode.LETTERS) })
-                    addView(TextView(this@CustomKeyboardService).apply {
-                        text = "Clipboard History"
-                        setTextColor(textColor())
-                        setTypeface(Typeface.DEFAULT_BOLD)
-                        textSize = 14f
-                        setPadding(dp(8), 0, dp(8), 0)
-                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    })
-                    addView(iconButtonText("\u232b") { deleteChar() })
-                }
-            }
-            contextualSuggestions.isNotEmpty() || hasPendingMedia -> {
-                buildSuggestionsTopBar(contextualSuggestions)
-            }
-            else -> {
-                LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getTopBarHeightDp()))
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(dp(6), 0, dp(6), dp(2))
-                    addView(buildStandardToolbar())
-                }
-            }
         }
+        toolbarRow = buildToolbarRow()
+        container.addView(toolbarRow)
+        suggestionStrip = buildSuggestionStrip()
+        container.addView(suggestionStrip)
+        return container
     }
 
-    private fun buildSuggestionsTopBar(items: List<Dictionary.SuggestionItem>): FrameLayout {
-        val root = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getTopBarHeightDp()))
-            setPadding(0, 0, 0, dp(2))
-            clipChildren = true
-            layoutDirection = View.LAYOUT_DIRECTION_LTR
-        }
-
-        // 1. Full-width scrollable suggestions bar (extends behind the right-side icons)
-        val suggestionsView = buildSuggestionsScroll(items)
-        root.addView(suggestionsView)
-
-        // 2. Right action group:
-        //    - Fade view: strictly to the left of the mic button, smoothly fading from transparent to solid bg
-        //    - Icons container: 100% solid, fully opaque background so NO words ever overlap under the mic
-        val bg = bgColor()
-        val rightGroup = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                Gravity.CENTER_VERTICAL or Gravity.RIGHT
-            )
-        }
-
-        val fadeView = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.MATCH_PARENT)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.LEFT_RIGHT,
-                intArrayOf(Color.TRANSPARENT, bg)
-            )
-        }
-        rightGroup.addView(fadeView)
-
-        val iconsContainer = LinearLayout(this).apply {
+    // The toolbar row: 40dp, solid topBarBg, 4 icons max. The icon group is
+    // a fixed-width WRAP_CONTENT group at the start of the row; nothing in
+    // the strip can ever slide underneath it.
+    private fun buildToolbarRow(): ViewGroup {
+        val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(TOOLBAR_HEIGHT_DP)
             )
-            setBackgroundColor(bg)
-            setPadding(dp(2), 0, dp(6), 0)
+            setBackgroundColor(currentPalette().topBarBg)
+            setPadding(dp(8), 0, dp(8), 0)
         }
-
-        iconsContainer.addView(iconButton(R.drawable.ic_mic, "Voice Typing") { triggerVoiceInput() })
-        iconsContainer.addView(iconButton(R.drawable.ic_clipboard, "Clipboard") { switchMode(Mode.CLIPBOARD) })
-        iconsContainer.addView(iconButton(R.drawable.ic_settings, "Settings") {
-            val intent = android.content.Intent(this, MainActivity::class.java).apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-        })
-
-        rightGroup.addView(iconsContainer)
-        root.addView(rightGroup)
-        return root
+        if (currentMode == Mode.CLIPBOARD) {
+            // Clipboard header (kept from the old top bar): back, title, delete.
+            row.addView(iconButton(R.drawable.ic_arrow_back, "Back") { switchMode(Mode.LETTERS) })
+            row.addView(TextView(this@CustomKeyboardService).apply {
+                text = "Clipboard History"
+                setTextColor(textColor())
+                setTypeface(Typeface.DEFAULT_BOLD)
+                textSize = 14f
+                setPadding(dp(8), 0, dp(8), 0)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(iconButtonText("\u232b") { deleteChar() })
+        } else {
+            // Max 4 icons, in this order. Translate / font-switch / grid
+            // duplicates are deleted from the keyboard toolbar (font switch
+            // stays in the Theme page, not on the keyboard).
+            row.addView(topBarIconButton(R.drawable.ic_mic, "Voice Typing") { triggerVoiceInput() })
+            row.addView(topBarIconButton(R.drawable.ic_emoji_toolbar, "Emojis") {
+                switchMode(if (currentMode == Mode.EMOJI) Mode.LETTERS else Mode.EMOJI)
+            })
+            row.addView(topBarIconButton(R.drawable.ic_clipboard, "Clipboard") { switchMode(Mode.CLIPBOARD) })
+            row.addView(topBarIconButton(R.drawable.ic_settings, "Settings") {
+                val intent = android.content.Intent(this, MainActivity::class.java).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            })
+        }
+        return row
     }
 
-    private fun buildStandardToolbar(): View {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        bar.addView(toolbarIconButton(R.drawable.ic_mic, "Voice") {
-            triggerVoiceInput()
-        })
-        bar.addView(toolbarIconButton(R.drawable.ic_translate, "Language") {
-            switchLanguage()
-        })
-        bar.addView(toolbarIconButton(R.drawable.ic_font_switch, "Toggle Font Style") {
-            toggleFontStyle()
-        })
-        bar.addView(toolbarIconButton(R.drawable.ic_settings, "Settings") {
-            val intent = android.content.Intent(this, MainActivity::class.java).apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    // One toolbar icon: 24dp glyph on a 40dp touch target, 8dp gap to the
+    // next icon (the trailing margin on the last icon is harmless — the
+    // group is left-aligned in a MATCH_PARENT row).
+    private fun topBarIconButton(drawableResId: Int, contentDesc: String, onClick: () -> Unit): View {
+        val touch = dp(40)
+        val pad = dp(8)
+        return ImageView(this).apply {
+            setImageResource(drawableResId)
+            setColorFilter(textColor())
+            contentDescription = contentDesc
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(pad, pad, pad, pad)
+            layoutParams = LinearLayout.LayoutParams(touch, touch).apply {
+                marginEnd = dp(8)
             }
-            startActivity(intent)
-        })
-        bar.addView(toolbarIconButton(R.drawable.ic_emoji_toolbar, "Emojis") {
-            switchMode(if (currentMode == Mode.EMOJI) Mode.LETTERS else Mode.EMOJI)
-        })
-        bar.addView(toolbarIconButton(R.drawable.ic_clipboard, "Clipboard") {
-            switchMode(Mode.CLIPBOARD)
-        })
-        bar.addView(toolbarIconButton(R.drawable.ic_grid, "Font Quick Switch") {
-            toggleFontStyle()
-        })
-
-        return bar
-    }
-
-    private fun toolbarIconButton(drawableResId: Int, contentDesc: String, onClick: () -> Unit): View {
-        val size = dp(32)
-        val pad = dp(5)
-        return FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-            val iv = ImageView(this@CustomKeyboardService).apply {
-                setImageResource(drawableResId)
-                setColorFilter(textColor())
-                contentDescription = contentDesc
-                scaleType = ImageView.ScaleType.FIT_CENTER
-                setPadding(pad, pad, pad, pad)
-                layoutParams = FrameLayout.LayoutParams(size, size, Gravity.CENTER)
-            }
-            addView(iv)
             applyKeyTouchBehavior(this, pressHighlightColor(), null, KEY_RADIUS_DP) { onClick() }
         }
+    }
+
+    // The suggestion strip section: a 1dp divider over the strip row. Kept
+    // as one child of the top-bar container so hiding the strip hides the
+    // divider with it. Background is the opaque palette suggestionBarBg —
+    // it stays opaque even when the keyboard opacity pref is below 100
+    // (applyCustomAndGlass never touches it).
+    private fun buildSuggestionStrip(): ViewGroup {
+        val section = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val showStrip = currentMode == Mode.LETTERS || isVoiceListening
+        section.visibility = if (showStrip) View.VISIBLE else View.GONE
+        if (showStrip) {
+            section.addView(View(this).apply {
+                setBackgroundColor(currentPalette().dividerColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(1)
+                )
+            })
+            section.addView(buildSuggestionStripContent())
+        }
+        return section
+    }
+
+    // The strip row itself: solid opaque background, up to 3 suggestion
+    // chips centred as a group (each capped at a third of the strip width,
+    // ellipsis beyond that). While voice typing, the voice bar takes the
+    // whole strip instead. When there is nothing to suggest the strip is
+    // an empty solid row — it never collapses in LETTERS mode, so typing
+    // never changes the keyboard height.
+    private fun buildSuggestionStripContent(): View {
+        val strip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(getSuggestionStripHeightDp())
+            )
+            setBackgroundColor(currentPalette().suggestionBarBg)
+            setPadding(dp(6), 0, dp(6), 0)
+        }
+
+        if (isVoiceListening) {
+            strip.addView(buildVoiceTypingBar())
+            return strip
+        }
+
+        // Leading media chips first (copied text / screenshot), only before
+        // the user has started typing — same gating as the old overlay bar.
+        val chips = mutableListOf<View>()
+        if (!userStartedTyping && wordBuffer.isEmpty()) {
+            val clipText = pendingClipText
+            val shotUri = pendingScreenshotUri
+            if (shotUri != null && pendingScreenshotTime > pendingClipTime) {
+                chips.add(buildScreenshotChip(shotUri))
+                if (!clipText.isNullOrBlank()) chips.add(buildCopiedTextChip(clipText))
+            } else if (!clipText.isNullOrBlank()) {
+                chips.add(buildCopiedTextChip(clipText))
+                if (shotUri != null) chips.add(buildScreenshotChip(shotUri))
+            }
+        }
+
+        // Then contextual suggestions (LETTERS mode only, as before), up to
+        // 3 chips total on the strip. Engine call unchanged (Area 4 owns it).
+        val remaining = (3 - chips.size).coerceAtLeast(0)
+        if (remaining > 0 && currentMode == Mode.LETTERS) {
+            val typingContext = getActiveTypingContext()
+            val activeTouchPoints = if (touchPointBuffer.size == typingContext.currentWord.length) {
+                touchPointBuffer.toList()
+            } else {
+                emptyList()
+            }
+            Dictionary.getContextualSuggestions(
+                currentWord = typingContext.currentWord,
+                previousWords = typingContext.previousWords,
+                isArabic = currentLang == Lang.AR,
+                limit = 6,
+                touchPoints = activeTouchPoints
+            ).filter { !it.isEmoji }.take(remaining).forEachIndexed { index, item ->
+                chips.add(suggestionChip(item, isPrimarySlot = (index == 0)))
+            }
+        }
+
+        // V2 merge (Area 3, adapted to the Area 2 strip): at most ONE
+        // word→emoji suggestion slot, counting toward the 3-chip cap.
+        // The engine never emits isEmoji items, so look the typed word up
+        // via Dictionary.getEmojisForWord() (emoji_map direct match first).
+        // Only when a mapping exists, and never in password / number /
+        // phone / email fields. Tapping it is handled by suggestionChip().
+        if (chips.size < 3 && currentMode == Mode.LETTERS && isEmojiAllowedForCurrentField()) {
+            val currentWord = getActiveTypingContext().currentWord
+            val emojiSuggestion = if (currentWord.isNotBlank()) {
+                Dictionary.getEmojisForWord(currentWord, limit = 1).firstOrNull()
+            } else null
+            if (emojiSuggestion != null) {
+                chips.add(
+                    suggestionChip(
+                        Dictionary.SuggestionItem(text = emojiSuggestion, isEmoji = true),
+                        isPrimarySlot = false
+                    )
+                )
+            }
+        }
+
+        chips.forEach { strip.addView(it) }
+        return strip
+    }
+
+    // Max width of one suggestion chip: a third of the screen width, so 3
+    // chips can never overflow the strip. Recomputed on every rebuild, so
+    // rotation (which recreates the input view) picks up the new width.
+    private fun suggestionSlotMaxWidth(): Int {
+        return (resources.displayMetrics.widthPixels / 3) - dp(12)
     }
 
     private fun buildVoiceTypingBar(): View {
@@ -1283,7 +1467,7 @@ class CustomKeyboardService : InputMethodService() {
             voiceIsStatusPrompt = false
             voiceDisplayText = text.trim()
             uncommittedVoiceText = ""
-            refreshTopBar()
+            refreshSuggestions()
         }
     }
 
@@ -1339,7 +1523,7 @@ class CustomKeyboardService : InputMethodService() {
         voiceIsStatusPrompt = true
         uncommittedVoiceText = ""
         resetVoiceTimeout()
-        refreshTopBar()
+        refreshSuggestions()
         startListeningInternal()
     }
 
@@ -1391,7 +1575,7 @@ class CustomKeyboardService : InputMethodService() {
                                 voiceIsStatusPrompt = true
                                 voiceDisplayText = if (currentLang == Lang.AR) "\u062a\u0643\u0644\u0651\u0645 \u0627\u0644\u0622\u0646..." else "Listening..."
                                 uncommittedVoiceText = ""
-                                refreshTopBar()
+                                refreshSuggestions()
                                 voiceHandler.postDelayed({
                                     if (isVoiceListening) {
                                         restartListeningIfActive()
@@ -1413,7 +1597,7 @@ class CustomKeyboardService : InputMethodService() {
                                 voiceIsStatusPrompt = false
                                 voiceDisplayText = recognized
                                 uncommittedVoiceText = ""
-                                refreshTopBar()
+                                refreshSuggestions()
                             }
                         }
                         if (isVoiceListening) {
@@ -1429,7 +1613,7 @@ class CustomKeyboardService : InputMethodService() {
                                 voiceIsStatusPrompt = false
                                 voiceDisplayText = partial
                                 uncommittedVoiceText = partial
-                                refreshTopBar()
+                                refreshSuggestions()
                             }
                         }
                         resetVoiceTimeout()
@@ -1456,7 +1640,7 @@ class CustomKeyboardService : InputMethodService() {
             voiceIsStatusPrompt = true
             voiceDisplayText = if (currentLang == Lang.AR) "\u0627\u0636\u063a\u0637 \u0639\u0644\u0649 \u0627\u0644\u0645\u064a\u0643\u0631\u0648\u0641\u0648\u0646 \u0644\u0644\u062a\u062d\u062f\u062b" else "Tap mic to speak"
             uncommittedVoiceText = ""
-            refreshTopBar()
+            refreshSuggestions()
         }
     }
 
@@ -1501,72 +1685,11 @@ class CustomKeyboardService : InputMethodService() {
         voiceDisplayText = ""
         voiceIsStatusPrompt = true
         uncommittedVoiceText = ""
-        refreshTopBar()
+        refreshSuggestions()
     }
 
-    private fun buildSuggestionsScroll(items: List<Dictionary.SuggestionItem>): View {
-        val scroll = HorizontalScrollView(this).apply {
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            isHorizontalScrollBarEnabled = false
-            isFillViewport = false
-            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
-            clipToPadding = false
-        }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            layoutParams = FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            // Start margin for the first word, and end padding (145dp) so the last suggestion
-            // can be scrolled fully clear of the mic, clipboard, and settings icons!
-            setPadding(dp(6), 0, dp(145), 0)
-            clipToPadding = false
-        }
-
-        val expressive = isPixelExpressiveLayout()
-        var hasLeadingChip = false
-
-        // 1. Show copied text or screenshot 1st if user hasn't started typing yet
-        if (!userStartedTyping && wordBuffer.isEmpty()) {
-            val clipText = pendingClipText
-            val shotUri = pendingScreenshotUri
-
-            if (shotUri != null && pendingScreenshotTime > pendingClipTime) {
-                container.addView(buildScreenshotChip(shotUri))
-                hasLeadingChip = true
-                if (!clipText.isNullOrBlank()) {
-                    if (!expressive) container.addView(createSuggestionDivider())
-                    container.addView(buildCopiedTextChip(clipText))
-                }
-            } else if (!clipText.isNullOrBlank()) {
-                container.addView(buildCopiedTextChip(clipText))
-                hasLeadingChip = true
-                if (shotUri != null) {
-                    if (!expressive) container.addView(createSuggestionDivider())
-                    container.addView(buildScreenshotChip(shotUri))
-                }
-            }
-        }
-
-        // 2. Regular contextual suggestions
-        val topWords = items.filter { !it.isEmoji }.take(6)
-        topWords.forEachIndexed { index, item ->
-            if (!expressive && (index > 0 || hasLeadingChip)) {
-                container.addView(createSuggestionDivider())
-            }
-            container.addView(suggestionChip(item, isPrimarySlot = (index == 0)))
-        }
-        scroll.addView(container)
-        return scroll
-    }
 
     private fun buildCopiedTextChip(text: String): View {
-        val expressive = isPixelExpressiveLayout()
         val palette = currentPalette()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1576,14 +1699,11 @@ class CustomKeyboardService : InputMethodService() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ).apply {
-                if (expressive) setMargins(dp(3), dp(5), dp(3), dp(5))
+                setMargins(dp(3), dp(5), dp(3), dp(5))
             }
-            val normalBg: Drawable = if (expressive) {
-                roundedDrawable(palette.suggestionChipBg, PILL_RADIUS_DP)
-            } else {
-                ColorDrawable(Color.TRANSPARENT)
-            }
-            val pressedBg = roundedDrawable(pressHighlightColor(), if (expressive) PILL_RADIUS_DP else KEY_RADIUS_DP)
+            // Area 2: pill in all layouts, like the suggestion chips.
+            val normalBg: Drawable = roundedDrawable(palette.suggestionChipBg, PILL_RADIUS_DP)
+            val pressedBg = roundedDrawable(pressHighlightColor(), PILL_RADIUS_DP)
             val sld = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_pressed), pressedBg)
                 addState(intArrayOf(), normalBg)
@@ -1611,6 +1731,8 @@ class CustomKeyboardService : InputMethodService() {
             textSize = 13f
             isSingleLine = true
             maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = suggestionSlotMaxWidth()
             includeFontPadding = false
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -1622,14 +1744,13 @@ class CustomKeyboardService : InputMethodService() {
             lastPastedClipText = text
             pendingClipText = null
             userStartedTyping = true
-            refreshTopBar()
+            refreshSuggestions()
         }
 
         return container
     }
 
     private fun buildScreenshotChip(uri: Uri): View {
-        val expressive = isPixelExpressiveLayout()
         val palette = currentPalette()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1639,14 +1760,11 @@ class CustomKeyboardService : InputMethodService() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ).apply {
-                if (expressive) setMargins(dp(3), dp(5), dp(3), dp(5))
+                setMargins(dp(3), dp(5), dp(3), dp(5))
             }
-            val normalBg: Drawable = if (expressive) {
-                roundedDrawable(palette.suggestionChipBg, PILL_RADIUS_DP)
-            } else {
-                ColorDrawable(Color.TRANSPARENT)
-            }
-            val pressedBg = roundedDrawable(pressHighlightColor(), if (expressive) PILL_RADIUS_DP else KEY_RADIUS_DP)
+            // Area 2: pill in all layouts, like the suggestion chips.
+            val normalBg: Drawable = roundedDrawable(palette.suggestionChipBg, PILL_RADIUS_DP)
+            val pressedBg = roundedDrawable(pressHighlightColor(), PILL_RADIUS_DP)
             val sld = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_pressed), pressedBg)
                 addState(intArrayOf(), normalBg)
@@ -1695,6 +1813,9 @@ class CustomKeyboardService : InputMethodService() {
             setTypeface(getKeyTypeface())
             textSize = 13f
             isSingleLine = true
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = suggestionSlotMaxWidth()
             includeFontPadding = false
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -1706,7 +1827,7 @@ class CustomKeyboardService : InputMethodService() {
             lastSeenScreenshotUri = uri
             pendingScreenshotUri = null
             userStartedTyping = true
-            refreshTopBar()
+            refreshSuggestions()
         }
 
         return container
@@ -1759,7 +1880,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun emojiChip(emoji: String, isFewItems: Boolean = false): TextView {
         val resting = keyBackground(specialKeyColor(), KEY_RADIUS_DP)
         return TextView(this).apply {
-            text = emoji
+            text = emojiDisplayText(emoji)
             textSize = 17f
             includeFontPadding = false
             gravity = Gravity.CENTER
@@ -1775,9 +1896,9 @@ class CustomKeyboardService : InputMethodService() {
             }
             background = resting
             applyKeyTouchBehavior(this, pressHighlightColor(), resting, KEY_RADIUS_DP) {
-                currentInputConnection?.commitText("$emoji ", 1)
-                clearWordBuffers()
-                refreshTopBar()
+                // AREA 3: single commitEmoji() path. Deliberate behaviour
+                // change: no trailing space (old code committed "$emoji ").
+                commitEmoji(emoji)
             }
         }
     }
@@ -1812,14 +1933,16 @@ class CustomKeyboardService : InputMethodService() {
                 inner.addView(createSuggestionDivider())
             }
             inner.addView(TextView(this).apply {
-                text = emoji
+                text = emojiDisplayText(emoji)
                 textSize = 18f
                 includeFontPadding = false
                 gravity = Gravity.CENTER
                 setPadding(dp(10), 0, dp(10), 0)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 applyKeyTouchBehavior(this, pressHighlightColor(), null, KEY_RADIUS_DP) {
-                    currentInputConnection?.commitText(emoji, 1)
+                    // AREA 3: single commitEmoji() path (was a raw commitText
+                    // with no word-buffer clearing and no covert check).
+                    commitEmoji(emoji)
                 }
             })
         }
@@ -1830,42 +1953,42 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
+    // Area 2: pill chip in ALL layouts (not only Pixel Expressive), 16sp
+    // regular (see getSuggestionFontSize), centred text, max one slot wide
+    // with ellipsis. The first suggestion slot uses the primary palette
+    // colours (suggestionPrimaryBg/Text) in every layout. Tap behaviour
+    // is unchanged: the suggestion is applied only on an explicit tap —
+    // no setComposingText(), no autocorrect.
     private fun suggestionChip(item: Dictionary.SuggestionItem, isPrimarySlot: Boolean = false): View {
-        val expressive = isPixelExpressiveLayout()
         val palette = currentPalette()
-        val usePrimaryHighlight = expressive && isPrimarySlot
+        val usePrimaryHighlight = isPrimarySlot
         val tv = TextView(this).apply {
-            text = item.text
+            text = if (item.isEmoji) emojiDisplayText(item.text) else item.text
             setTextColor(if (usePrimaryHighlight) palette.suggestionPrimaryText else textColor())
-            setTypeface(getKeyTypeface(), if (usePrimaryHighlight) Typeface.BOLD else Typeface.NORMAL)
-            textSize = getSuggestionFontSize()
+            setTypeface(getKeyTypeface(), Typeface.NORMAL)
+            textSize = if (item.isEmoji) getEmojiFontSize() else getSuggestionFontSize()
             includeFontPadding = false
             isSingleLine = true
             maxLines = 1
-            ellipsize = null // Show the full word, never truncate!
+            ellipsize = android.text.TextUtils.TruncateAt.END
             gravity = Gravity.CENTER
             setPadding(dp(14), 0, dp(14), 0)
             minimumWidth = dp(48)
+            maxWidth = suggestionSlotMaxWidth()
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             ).apply {
-                if (expressive) {
-                    setMargins(dp(3), dp(5), dp(3), dp(5))
-                }
+                setMargins(dp(3), dp(5), dp(3), dp(5))
             }
         }
 
-        // Use StateListDrawable for press highlight without blocking HorizontalScrollView scroll gestures
-        val normal: Drawable = if (expressive) {
-            roundedDrawable(
-                if (usePrimaryHighlight) palette.suggestionPrimaryBg else palette.suggestionChipBg,
-                PILL_RADIUS_DP
-            )
-        } else {
-            ColorDrawable(Color.TRANSPARENT)
-        }
-        val pressed = roundedDrawable(pressHighlightColor(), if (expressive) PILL_RADIUS_DP else KEY_RADIUS_DP)
+        // Use StateListDrawable for press highlight without blocking scroll gestures
+        val normal: Drawable = roundedDrawable(
+            if (usePrimaryHighlight) palette.suggestionPrimaryBg else palette.suggestionChipBg,
+            PILL_RADIUS_DP
+        )
+        val pressed = roundedDrawable(pressHighlightColor(), PILL_RADIUS_DP)
         val sld = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), pressed)
             addState(intArrayOf(), normal)
@@ -1877,7 +2000,22 @@ class CustomKeyboardService : InputMethodService() {
         tv.setOnClickListener {
             tv.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
             val ctx = getActiveTypingContext()
-            Dictionary.recordUsedWord(item.text, ctx.prev1, ctx.prev2)
+            if (item.isEmoji) {
+                // AREA 3: word→emoji chip (e.g. "love" → ❤️). Replaces the
+                // typed word with the emoji — the same replace behaviour as
+                // word chips — but commits via commitEmoji(): no trailing
+                // space, no recordUsedWord() (an emoji is not a learned
+                // word), and the covert check applies. No-op in gated fields.
+                val lengthToDelete = if (ctx.currentWord.isNotEmpty()) ctx.currentWord.length else wordBuffer.length
+                if (lengthToDelete > 0) {
+                    currentInputConnection?.deleteSurroundingText(lengthToDelete, 0)
+                }
+                clearWordBuffers()
+                commitEmoji(item.text)
+                return@setOnClickListener
+            }
+            // Area 4: suggestion-chip tap — learned with the higher tap weight.
+            Dictionary.recordUsedWord(item.text, ctx.prev1, ctx.prev2, fromSuggestionTap = true)
             lastCommittedWord = item.text
             val lengthToDelete = if (ctx.currentWord.isNotEmpty()) ctx.currentWord.length else wordBuffer.length
             if (lengthToDelete > 0) {
@@ -1885,7 +2023,7 @@ class CustomKeyboardService : InputMethodService() {
             }
             clearWordBuffers()
             currentInputConnection?.commitText("${item.text} ", 1)
-            refreshTopBar()
+            refreshSuggestions()
         }
         return tv
     }
@@ -1920,6 +2058,13 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     // ---------- clipboard panel with hidden covert effect toggles ----------
+
+    // Premium (AREA 1): clipboard-panel stroke colour comes from the
+    // palette (keyStroke), never a hard-coded hex. Falls back to the
+    // secondary text colour if a palette ever leaves it null.
+    private fun panelStrokeColor(): Int {
+        return currentPalette().keyStroke ?: textSecondaryColor()
+    }
 
     private fun buildClipboardPanel(): ScrollView {
         val scroll = ScrollView(this).apply {
@@ -2058,7 +2203,7 @@ class CustomKeyboardService : InputMethodService() {
                     setColor(if (isSelected) accentColor() else specialKeyColor())
                     cornerRadius = dp(6).toFloat()
                     if (!isSelected) {
-                        setStroke(dp(1), if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                        setStroke(dp(1), panelStrokeColor())
                     }
                 }
                 background = bg
@@ -2131,7 +2276,7 @@ class CustomKeyboardService : InputMethodService() {
                     setColor(if (isEnabled) (if (isDarkMode()) Color.parseColor("#1A73E8") else Color.parseColor("#185ABC"))
                              else (if (isDarkMode()) Color.parseColor("#292A2D") else Color.parseColor("#F1F3F4")))
                     if (!isEnabled) {
-                        setStroke(dp(1), if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                        setStroke(dp(1), panelStrokeColor())
                     }
                 }
                 background = bg
@@ -2210,7 +2355,7 @@ class CustomKeyboardService : InputMethodService() {
             val bg = GradientDrawable().apply {
                 setColor(if (isDarkMode()) Color.parseColor("#1F2225") else Color.parseColor("#F8F9FA"))
                 cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), if (isDarkMode()) Color.parseColor("#34383C") else Color.parseColor("#E0E0E0"))
+                setStroke(dp(1), panelStrokeColor())
             }
             background = bg
             setPadding(dp(10), dp(8), dp(10), dp(10))
@@ -2284,7 +2429,7 @@ class CustomKeyboardService : InputMethodService() {
 
         // Subtle divider
         val div = View(this).apply {
-            setBackgroundColor(if (isDarkMode()) Color.parseColor("#34383C") else Color.parseColor("#E0E0E0"))
+            setBackgroundColor(currentPalette().dividerColor)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
                 bottomMargin = dp(6)
             }
@@ -2437,7 +2582,7 @@ class CustomKeyboardService : InputMethodService() {
                         GradientDrawable().apply {
                             setColor(specialKeyColor())
                             cornerRadius = dp(8).toFloat()
-                            setStroke(dp(1), if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                            setStroke(dp(1), panelStrokeColor())
                         }
                     }
                     val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
@@ -2643,7 +2788,7 @@ class CustomKeyboardService : InputMethodService() {
             val btnBg = GradientDrawable().apply {
                 setColor(specialKeyColor())
                 cornerRadius = dp(17).toFloat()
-                setStroke(dp(1), if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                setStroke(dp(1), panelStrokeColor())
             }
             background = btnBg
             if (currentLine > 1) {
@@ -2681,7 +2826,7 @@ class CustomKeyboardService : InputMethodService() {
             val btnBg = GradientDrawable().apply {
                 setColor(specialKeyColor())
                 cornerRadius = dp(17).toFloat()
-                setStroke(dp(1), if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                setStroke(dp(1), panelStrokeColor())
             }
             background = btnBg
             if (currentLine < maxLines) {
@@ -2719,7 +2864,7 @@ class CustomKeyboardService : InputMethodService() {
                     setColor(if (isSelected) accentColor() else specialKeyColor())
                     cornerRadius = dp(12).toFloat()
                     if (!isSelected) {
-                        setStroke(dp(1), if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                        setStroke(dp(1), panelStrokeColor())
                     }
                 }
                 background = chipBg
@@ -2787,7 +2932,7 @@ class CustomKeyboardService : InputMethodService() {
                     setColor(if (isSelected) accentColor() else specialKeyColor())
                     cornerRadius = dp(12).toFloat()
                     if (!isSelected) {
-                        setStroke(dp(1), if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                        setStroke(dp(1), panelStrokeColor())
                     }
                 }
                 background = chipBg
@@ -2936,7 +3081,7 @@ class CustomKeyboardService : InputMethodService() {
                     setColor(if (isSelected) accentColor() else specialKeyColor())
                     cornerRadius = dp(12).toFloat()
                     if (!isSelected) {
-                        setStroke(dp(1), if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                        setStroke(dp(1), panelStrokeColor())
                     }
                 }
                 background = chipBg
@@ -2977,7 +3122,7 @@ class CustomKeyboardService : InputMethodService() {
                     setStroke(dp(2), strokeColor)
                 } else {
                     setColor(if (isSelectedTab) (if (isDarkMode()) Color.parseColor("#32363A") else Color.parseColor("#E8EAED")) else (if (isDarkMode()) Color.parseColor("#25282B") else Color.parseColor("#F1F3F4")))
-                    val strokeColor = if (isSelectedTab) accentColor() else (if (isDarkMode()) Color.parseColor("#3C4043") else Color.parseColor("#DADCE0"))
+                    val strokeColor = if (isSelectedTab) accentColor() else (panelStrokeColor())
                     setStroke(if (isSelectedTab) dp(2) else dp(1), strokeColor)
                 }
                 cornerRadius = dp(8).toFloat()
@@ -3034,9 +3179,9 @@ class CustomKeyboardService : InputMethodService() {
         }
         keys.forEach { k ->
             val display = if (applyShift && (shiftOn || capsLock)) k.uppercase() else k
-            row.addView(makeKey(display, weight = 1f, fontSize = fontSize) {
+            row.addView(makeKey(display, weight = 1f, fontSize = fontSize, totalUnits = 10f) {
                 when {
-                    isEmoji -> currentInputConnection?.commitText(display, 1)
+                    isEmoji -> commitEmoji(display)
                     isLetterRow -> commitLetter(display)
                     else -> commitSymbol(display)
                 }
@@ -3060,6 +3205,7 @@ class CustomKeyboardService : InputMethodService() {
                     label = display,
                     weight = 1f,
                     fontSize = getLetterFontSize(),
+                    totalUnits = 10f,
                     hint = hint,
                     onLongClick = hint?.let { h -> { commitSymbol(h) } },
                     gridX = index.toFloat(),
@@ -3089,6 +3235,7 @@ class CustomKeyboardService : InputMethodService() {
                     label = display,
                     weight = 1f,
                     fontSize = getLetterFontSize(),
+                    totalUnits = 10f,
                     hint = hint,
                     onLongClick = hint?.let { h -> { commitSymbol(h) } },
                     gridX = index + 0.5f,
@@ -3119,6 +3266,7 @@ class CustomKeyboardService : InputMethodService() {
                     label = display,
                     weight = 1f,
                     fontSize = getLetterFontSize(),
+                    totalUnits = 10f,
                     hint = hint,
                     onLongClick = hint?.let { h -> { commitSymbol(h) } },
                     gridX = index + 1.5f,
@@ -3141,11 +3289,15 @@ class CustomKeyboardService : InputMethodService() {
             clipChildren = false
             clipToPadding = false
         }
+        // Premium (AREA 1): 11-unit grid — spacer 0.5 + 10 digits + spacer
+        // 0.5, so the digits sit centred under the letter rows.
+        row.addView(spacer(0.5f))
         KeyboardLayoutData.arabicNumberRow.forEach { num ->
-            row.addView(makeKey(num, weight = 1f, fontSize = getLetterFontSize(label = num)) {
+            row.addView(makeKey(num, weight = 1f, fontSize = getLetterFontSize(label = num), totalUnits = 11f) {
                 commitSymbol(num)
             })
         }
+        row.addView(spacer(0.5f))
         return row
     }
 
@@ -3158,16 +3310,29 @@ class CustomKeyboardService : InputMethodService() {
         }
         val keys = KeyboardLayoutData.arabicRows[rowIndex]
         val hints = KeyboardLayoutData.arabicHints[rowIndex]
+        // Premium (AREA 1): row 1 is centred on the 11-unit grid — spacer
+        // 0.5 + 11 letters at 0.95 each + spacer 0.5 (weights are relative,
+        // so the 11.45 total normalises). Row 0 keeps 11 x 1.0.
+        val isStaggeredRow = rowIndex == 1
+        val letterWeight = if (isStaggeredRow) 0.95f else 1f
+        if (isStaggeredRow) row.addView(spacer(0.5f))
         keys.forEachIndexed { index, letter ->
             val hint = hints.getOrNull(index)
+            // gridX is the key-centre x in SpatialDecoder's frame (see
+            // PREMIUM_NOTES.md): visual centre minus 0.5, because the
+            // decoder's key centres sit at integers (row 0: 0..10).
+            // Row 1: 0.5 + index*0.95 + 0.475 - 0.5 = 0.475 + 0.95*index.
+            // Row 0: index + 0.5 - 0.5 = index (unchanged).
+            val gridX = if (isStaggeredRow) 0.475f + 0.95f * index else index.toFloat()
             row.addView(
                 makeKey(
                     label = letter,
-                    weight = 1f,
+                    weight = letterWeight,
                     fontSize = getLetterFontSize(label = letter),
+                    totalUnits = 11f,
                     hint = hint,
                     onLongClick = hint?.let { h -> { commitSymbol(h) } },
-                    gridX = index.toFloat(),
+                    gridX = gridX,
                     gridY = rowIndex.toFloat(),
                     onTapWithTouchPoint = { tp -> commitLetter(letter, tp) }
                 ) {
@@ -3175,6 +3340,7 @@ class CustomKeyboardService : InputMethodService() {
                 }
             )
         }
+        if (isStaggeredRow) row.addView(spacer(0.5f))
         return row
     }
 
@@ -3187,16 +3353,24 @@ class CustomKeyboardService : InputMethodService() {
         }
         val keys = KeyboardLayoutData.arabicRows[2]
         val hints = KeyboardLayoutData.arabicHints[2]
+        // Premium (AREA 1): 11-unit grid — spacer 0.5 + 10 letters at 0.9
+        // each + backspace 1.5 (= 11.0). Backspace is usable now, and the
+        // row is centred.
+        row.addView(spacer(0.5f))
         keys.forEachIndexed { index, letter ->
             val hint = hints.getOrNull(index)
+            // gridX in SpatialDecoder's frame (see PREMIUM_NOTES.md):
+            // 0.5 + index*0.9 + 0.45 - 0.5 = 0.45 + 0.9*index.
+            val gridX = 0.45f + 0.9f * index
             row.addView(
                 makeKey(
                     label = letter,
-                    weight = 1f,
+                    weight = 0.9f,
                     fontSize = getLetterFontSize(label = letter),
+                    totalUnits = 11f,
                     hint = hint,
                     onLongClick = hint?.let { h -> { commitSymbol(h) } },
-                    gridX = index.toFloat(),
+                    gridX = gridX,
                     gridY = 2f,
                     onTapWithTouchPoint = { tp -> commitLetter(letter, tp) }
                 ) {
@@ -3204,14 +3378,12 @@ class CustomKeyboardService : InputMethodService() {
                 }
             )
         }
-        // 11th key in row 3 is Backspace with weight 1f to complete the 11-column grid
-        row.addView(makeBackspaceKey(weight = 1f))
+        row.addView(makeBackspaceKey(weight = 1.5f))
         return row
     }
 
-    private fun getSymbolsRowHeightDp(): Int {
-        return (getRowHeightDp() * 5) / 4
-    }
+    // Premium (AREA 1): getSymbolsRowHeightDp() (row x 1.25) is DELETED —
+    // symbols rows now use the letter row height, like every other row.
 
     private fun makeNumpadToggleKey(weight: Float = 1f): View {
         val radius = SPECIAL_RADIUS_DP
@@ -3261,13 +3433,13 @@ class CustomKeyboardService : InputMethodService() {
     private fun buildSymbolsRow0(): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getSymbolsRowHeightDp()))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
             clipChildren = false
             clipToPadding = false
         }
         val keys = if (symbolsPage == 1) KeyboardLayoutData.symbolsPage1Row0 else KeyboardLayoutData.symbolsPage2Row0
         keys.forEach { rawKey ->
-            row.addView(makeKey(rawKey, weight = 1f, fontSize = getSymbolFontSize()) {
+            row.addView(makeKey(rawKey, weight = 1f, fontSize = getSymbolFontSize(), totalUnits = 10f) {
                 if (symbolsPage == 1) commitLetter(rawKey) else commitSymbol(rawKey)
             })
         }
@@ -3277,13 +3449,13 @@ class CustomKeyboardService : InputMethodService() {
     private fun buildSymbolsRow1(): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getSymbolsRowHeightDp()))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
             clipChildren = false
             clipToPadding = false
         }
         val keys = if (symbolsPage == 1) KeyboardLayoutData.symbolsPage1Row1 else KeyboardLayoutData.symbolsPage2Row1
         keys.forEach { rawKey ->
-            row.addView(makeKey(rawKey, weight = 1f, fontSize = getSymbolFontSize()) {
+            row.addView(makeKey(rawKey, weight = 1f, fontSize = getSymbolFontSize(), totalUnits = 10f) {
                 commitSymbol(rawKey)
             })
         }
@@ -3293,7 +3465,7 @@ class CustomKeyboardService : InputMethodService() {
     private fun buildSymbolsRow2(): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getSymbolsRowHeightDp()))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
             clipChildren = false
             clipToPadding = false
         }
@@ -3305,7 +3477,7 @@ class CustomKeyboardService : InputMethodService() {
         val keys = if (symbolsPage == 1) KeyboardLayoutData.symbolsPage1Row2 else KeyboardLayoutData.symbolsPage2Row2
         keys.forEach { rawKey ->
             val k = if (rawKey == "?" && currentLang == Lang.AR) "\u061f" else rawKey
-            row.addView(makeKey(k, weight = 1f, fontSize = getSymbolFontSize()) {
+            row.addView(makeKey(k, weight = 1f, fontSize = getSymbolFontSize(), totalUnits = 10f) {
                 commitSymbol(k)
             })
         }
@@ -3317,12 +3489,14 @@ class CustomKeyboardService : InputMethodService() {
     private fun buildSymbolsBottomRow(): LinearLayout {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getSymbolsRowHeightDp()))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
             clipChildren = false
             clipToPadding = false
         }
         // 1. ABC Key
-        row.addView(make123Key("ABC", weight = 1.4f) {
+        // Premium (AREA 1): exactly the letters bottom-row weights
+        // (was ABC 1.4 / space 4.2 / Enter 1.4).
+        row.addView(make123Key("ABC", weight = 1.5f) {
             switchMode(Mode.LETTERS)
         })
 
@@ -3343,7 +3517,7 @@ class CustomKeyboardService : InputMethodService() {
 
         // 4. Space bar
         val spaceLabel = if (currentLang == Lang.EN) "English" else "\u0627\u0644\u0639\u0631\u0628\u064a\u0629"
-        row.addView(makeSpaceKey(spaceLabel, weight = 4.2f))
+        row.addView(makeSpaceKey(spaceLabel, weight = 4f))
 
         // 5. Period "." on Page 1, Greater-than ">" on Page 2
         if (symbolsPage == 1) {
@@ -3357,7 +3531,7 @@ class CustomKeyboardService : InputMethodService() {
         }
 
         // 6. Enter / Search Key
-        row.addView(makeEnterKey(weight = 1.4f))
+        row.addView(makeEnterKey(weight = 1.5f))
         return row
     }
 
@@ -3367,98 +3541,129 @@ class CustomKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // 1. Category Bar
+        // 1. Category bar (40dp). AREA 3: tabs are transparent — no solid
+        // accent background on the selected tab (Area 1 tab style); the
+        // selected tab is marked by a 2dp accent underline instead.
+        emojiCategoryUnderlines.clear()
         val catBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
-            setPadding(dp(2), dp(2), dp(2), dp(2))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(EMOJI_CATEGORY_BAR_DP))
+            setPadding(dp(2), 0, dp(2), 0)
         }
         KeyboardLayoutData.emojiCategoryIcons.forEach { (icon, catName) ->
             val isSelected = (catName == currentEmojiCategory)
-            val tabBg = if (isSelected) keyBackground(accentColor(), KEY_RADIUS_DP) else keyBackground(specialKeyColor(), KEY_RADIUS_DP)
-            val tv = TextView(this).apply {
-                text = icon
-                textSize = 18f
-                gravity = Gravity.CENTER
+            val tab = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
                     setMargins(dp(1), 0, dp(1), 0)
                 }
-                background = tabBg
-                applyKeyTouchBehavior(this, pressHighlightColor(), tabBg, KEY_RADIUS_DP) {
+            }
+            val iconView = TextView(this).apply {
+                text = emojiDisplayText(icon)
+                textSize = 18f
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            }
+            tab.addView(iconView)
+            val underline = View(this).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(EMOJI_CATEGORY_UNDERLINE_DP))
+                setBackgroundColor(if (isSelected) accentColor() else Color.TRANSPARENT)
+            }
+            tab.addView(underline)
+            emojiCategoryUnderlines[catName] = underline
+            applyKeyTouchBehavior(tab, pressHighlightColor(), null, KEY_RADIUS_DP) {
+                // AREA 3: a category tap rebuilds only the grid in place —
+                // never render(), so the scroll position is preserved.
+                if (catName != currentEmojiCategory) {
+                    emojiPanelScrollY = emojiPanelScrollView?.scrollY ?: 0
                     currentEmojiCategory = catName
-                    render()
+                    refreshEmojiGrid()
                 }
             }
-            catBar.addView(tv)
+            catBar.addView(tab)
         }
         panel.addView(catBar)
 
-        // 2. All emojis in selected category
-        val emojis = KeyboardLayoutData.emojiCategoryData[currentEmojiCategory]
-            ?: KeyboardLayoutData.emojiCategoryData["Smileys"]
-            ?: emptyList()
-
-        val row1 = mutableListOf<String>()
-        val row2 = mutableListOf<String>()
-        val row3 = mutableListOf<String>()
-        for (i in emojis.indices) {
-            when (i % 3) {
-                0 -> row1.add(emojis[i])
-                1 -> row2.add(emojis[i])
-                2 -> row3.add(emojis[i])
-            }
+        // 2. Single vertical-scrolling grid, categories in natural order.
+        // AREA 3: replaces the old 3 horizontally-scrolling rows whose
+        // round-robin order (i % 3) scrambled the category sequence.
+        val grid = GridLayout(this).apply {
+            columnCount = EMOJI_GRID_COLUMNS
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER_HORIZONTAL
+            )
         }
-
-        val emojiContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        emojiPanelGrid = grid
+        populateEmojiGrid(grid)
+        val scrollView = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp((EMOJI_CELL_DP + EMOJI_CELL_MARGIN_DP * 2) * EMOJI_GRID_VISIBLE_ROWS)
+            )
+            addView(grid)
         }
-
-        val r1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(getRowHeightDp()))
-        }
-        row1.forEach { em -> r1.addView(makeEmojiKey(em)) }
-        emojiContent.addView(r1)
-
-        val r2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(getRowHeightDp()))
-        }
-        row2.forEach { em -> r2.addView(makeEmojiKey(em)) }
-        emojiContent.addView(r2)
-
-        val r3 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(getRowHeightDp()))
-        }
-        row3.forEach { em -> r3.addView(makeEmojiKey(em)) }
-        emojiContent.addView(r3)
-
-        val scrollView = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            addView(emojiContent)
-        }
+        emojiPanelScrollView = scrollView
         panel.addView(scrollView)
+        // Restore the saved scroll position after layout (category taps and
+        // render() rebuilds alike).
+        scrollView.post { scrollView.scrollTo(0, emojiPanelScrollY) }
 
         return panel
     }
 
+    /**
+     * AREA 3: (re)populates the emoji grid for the current category and
+     * refreshes the category-bar underlines, without rebuilding the panel
+     * or resetting scroll. Called on category tap; buildEmojiPanel() calls
+     * populateEmojiGrid() directly for the initial build.
+     */
+    private fun refreshEmojiGrid() {
+        val grid = emojiPanelGrid ?: return
+        populateEmojiGrid(grid)
+        for ((catName, underline) in emojiCategoryUnderlines) {
+            underline.setBackgroundColor(if (catName == currentEmojiCategory) accentColor() else Color.TRANSPARENT)
+        }
+        emojiPanelScrollView?.post { emojiPanelScrollView?.scrollTo(0, emojiPanelScrollY) }
+    }
+
+    private fun populateEmojiGrid(grid: GridLayout) {
+        val emojis = KeyboardLayoutData.emojiCategoryData[currentEmojiCategory]
+            ?: KeyboardLayoutData.emojiCategoryData["Smileys"]
+            ?: emptyList()
+        grid.removeAllViews()
+        emojis.forEachIndexed { index, em ->
+            val params = GridLayout.LayoutParams(
+                GridLayout.spec(index / EMOJI_GRID_COLUMNS),
+                GridLayout.spec(index % EMOJI_GRID_COLUMNS)
+            ).apply {
+                width = dp(EMOJI_CELL_DP)
+                height = dp(EMOJI_CELL_DP)
+                setMargins(
+                    dp(EMOJI_CELL_MARGIN_DP),
+                    dp(EMOJI_CELL_MARGIN_DP),
+                    dp(EMOJI_CELL_MARGIN_DP),
+                    dp(EMOJI_CELL_MARGIN_DP)
+                )
+            }
+            grid.addView(makeEmojiKey(em), params)
+        }
+    }
+
     private fun makeEmojiKey(emoji: String): TextView {
+        // AREA 3: 42dp cell, same key background as letter keys.
         val resting = keyBackground(keyColor(), KEY_RADIUS_DP)
         return TextView(this).apply {
-            text = emoji
+            text = emojiDisplayText(emoji)
             textSize = getEmojiFontSize()
             gravity = Gravity.CENTER
-            val size = dp(getRowHeightDp() - 6)
-            layoutParams = LinearLayout.LayoutParams(size, ViewGroup.LayoutParams.MATCH_PARENT).apply {
-                setMargins(dp(2), dp(2), dp(2), dp(2))
-            }
             background = resting
             applyKeyTouchBehavior(this, pressHighlightColor(), resting, KEY_RADIUS_DP) {
-                currentInputConnection?.commitText(emoji, 1)
+                commitEmoji(emoji)
             }
         }
     }
@@ -3468,13 +3673,15 @@ class CustomKeyboardService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
         }
-        val expressive = isPixelExpressiveLayout()
-        val altW = if (expressive) 1.35f else 1.5f
-        val sideW = if (expressive) 0.95f else 1f
-        val enterW = if (expressive) 1.4f else 1.5f
+        // Premium (AREA 1): one grid per language — the bottom-row weights
+        // never change between layout styles. English 1.5/1/1/4/1/1.5,
+        // Arabic 1.5/1/1/5/1/1.5.
+        val altW = 1.5f
+        val sideW = 1f
+        val enterW = 1.5f
 
         if (currentLang == Lang.AR && currentMode == Mode.LETTERS) {
-            val arSpaceW = if (expressive) 5.4f else 5f
+            val arSpaceW = 5f
             row.addView(make123Key("\u061f\u0663\u0662\u0661", weight = altW) { switchMode(Mode.SYMBOLS) })
             row.addView(makeArabicCommaEmojiKey(weight = sideW))
             row.addView(makeGlobeKey(weight = sideW) { switchLanguage() })
@@ -3498,7 +3705,7 @@ class CustomKeyboardService : InputMethodService() {
         row.addView(makeGlobeKey(weight = sideW) { switchLanguage() })
 
         val spaceLabel = if (currentLang == Lang.EN) "English" else "\u0627\u0644\u0639\u0631\u0628\u064a\u0629"
-        val spaceW = if (expressive) 4.4f else 4f
+        val spaceW = 4f
         // Swipe left/right on the space bar to move the cursor through existing text.
         row.addView(makeSpaceKey(spaceLabel, weight = spaceW))
 
@@ -3511,21 +3718,23 @@ class CustomKeyboardService : InputMethodService() {
     // ---------- dedicated numbers page (matching Gboard screenshot) ----------
 
     private fun buildNumbersView(): View {
+        // Premium (AREA 1): the numbers page is one 4-row horizontal block:
+        // a 1.25-wide math column (+ - * / as four separate 1-row keys) on
+        // the left, and the 6.75-wide digit column on the right with rows
+        // 1-3 plus row 4. Row 4's weights still sum to 8.0 internally
+        // (ABC 1.25 + !?# 1.25 + 0 1.8 + , 0.85 + . 0.85 + = 0.85 +
+        // Enter 1.15, was 1.35); it now renders inside the 6.75 column,
+        // aligned under the digit rows, instead of spanning full width.
+        // Trade-off, see PREMIUM_NOTES.md: a literal 4x1-row math column
+        // needs 4 rows, so row 4 moved into the digit column.
         val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-
-        // 1. Upper 3 rows block (Left math column + Right 3x3 numbers & actions)
-        val upperBlock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp() * 3))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp() * 4))
         }
 
-        // Left column: (+ - *) box spanning 2 rows + (/) key spanning 1 row
-        upperBlock.addView(buildMathOperatorColumn())
+        container.addView(buildMathOperatorColumn())
 
-        // Right 3-row layout
+        // Right 4-row layout
         val rightLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 6.75f)
@@ -3564,10 +3773,7 @@ class CustomKeyboardService : InputMethodService() {
         r3.addView(makeBackspaceKey(weight = 1.35f))
         rightLayout.addView(r3)
 
-        upperBlock.addView(rightLayout)
-        container.addView(upperBlock)
-
-        // 2. Row 4: ABC !?# 0 , . = \u21b5
+        // Row 4: ABC !?# 0 , . = \u21b5
         val r4 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
@@ -3579,78 +3785,40 @@ class CustomKeyboardService : InputMethodService() {
         r4.addView(makeSpecialKey(",", weight = 0.85f) { commitPunctuationOrSpace(",") })
         r4.addView(makeSpecialKey(".", weight = 0.85f) { commitPunctuationOrSpace(".") })
         r4.addView(makeSpecialKey("=", weight = 0.85f) { commitSymbol("=") })
-        r4.addView(makeEnterKey(weight = 1.35f))
+        r4.addView(makeEnterKey(weight = 1.15f))
+        rightLayout.addView(r4)
 
-        container.addView(r4)
+        container.addView(rightLayout)
 
         return container
     }
 
     private fun buildMathOperatorColumn(): View {
+        // Premium (AREA 1): four separate 1-row keys (+ - * /), each with
+        // its own keyBackground (the 3dp inset gap between the boxes is the
+        // divider). The old 2-row merged box and the fake scroll track are
+        // deleted.
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.25f)
         }
 
-        // Top box spanning 2 rows
-        val topBox = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp() * 2))
+        listOf("+", "-", "*", "/").forEach { op ->
             val resting = keyBackground(specialKeyColor(), KEY_RADIUS_DP)
-            background = resting
-        }
-
-        val opsLayout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-        }
-
-        listOf("+", "-", "*").forEach { op ->
             val tv = TextView(this).apply {
                 text = op
                 gravity = Gravity.CENTER
                 setTextColor(textColor())
                 setTypeface(getKeyTypeface())
                 textSize = 21f
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-                applyKeyTouchBehavior(this, pressHighlightColor(), null, KEY_RADIUS_DP) {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+                background = resting
+                applyKeyTouchBehavior(this, pressHighlightColor(), resting, KEY_RADIUS_DP) {
                     commitSymbol(op)
                 }
             }
-            opsLayout.addView(tv)
+            col.addView(tv)
         }
-
-        val scrollTrack = View(this).apply {
-            val trackBg = GradientDrawable().apply {
-                setColor(if (isDarkMode()) Color.parseColor("#5A5D60") else Color.parseColor("#BDC1C6"))
-                cornerRadius = dp(2).toFloat()
-            }
-            background = trackBg
-            val w = dp(2)
-            layoutParams = FrameLayout.LayoutParams(w, dp(34)).apply {
-                gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                marginEnd = dp(3)
-            }
-        }
-
-        topBox.addView(opsLayout)
-        topBox.addView(scrollTrack)
-        col.addView(topBox)
-
-        // Bottom box (Row 3): '/' key
-        val divKey = TextView(this).apply {
-            text = "/"
-            gravity = Gravity.CENTER
-            setTextColor(textColor())
-            setTypeface(getKeyTypeface())
-            textSize = 21f
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
-            val resting = keyBackground(specialKeyColor(), KEY_RADIUS_DP)
-            background = resting
-            applyKeyTouchBehavior(this, pressHighlightColor(), resting, KEY_RADIUS_DP) {
-                commitSymbol("/")
-            }
-        }
-        col.addView(divKey)
 
         return col
     }
@@ -3662,7 +3830,8 @@ class CustomKeyboardService : InputMethodService() {
             gravity = Gravity.CENTER
             setTextColor(textColor())
             setTypeface(getKeyTypeface())
-            textSize = getLetterFontSize() + 3f
+            // Premium (AREA 1): digits use the letter size (was +3sp).
+            textSize = getLetterFontSize()
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
             applyKeyTouchBehavior(this, pressHighlightColor(), resting, KEY_RADIUS_DP) { onClick() }
@@ -3755,13 +3924,11 @@ class CustomKeyboardService : InputMethodService() {
                     longPressHandler.postDelayed(longPressRunnable, 400)
                     v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
                     v.background = pressedBg
-                    v.animate().scaleX(1.15f).scaleY(1.15f).setDuration(45).start()
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     longPressHandler.removeCallbacks(longPressRunnable)
                     v.background = resting
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
                     if (!isLongPressed) {
                         onClick()
                     }
@@ -3770,7 +3937,6 @@ class CustomKeyboardService : InputMethodService() {
                 MotionEvent.ACTION_CANCEL -> {
                     longPressHandler.removeCallbacks(longPressRunnable)
                     v.background = resting
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
                     true
                 }
                 else -> false
@@ -3788,6 +3954,7 @@ class CustomKeyboardService : InputMethodService() {
         gridX: Float? = null,
         gridY: Float? = null,
         onTapWithTouchPoint: ((SpatialDecoder.TouchPoint?) -> Unit)? = null,
+        totalUnits: Float? = null,
         onClick: () -> Unit
     ): View {
         val resting = keyBackground(keyColor(), KEY_RADIUS_DP, showStroke = true)
@@ -3824,7 +3991,7 @@ class CustomKeyboardService : InputMethodService() {
         }
 
         val isArabic = currentLang == Lang.AR
-        val effectiveFontSize = computeEffectiveKeyFontSize(label, fontSize, isArabic, weight)
+        val effectiveFontSize = computeEffectiveKeyFontSize(label, fontSize, isArabic, weight, totalUnits ?: if (isArabic) 11f else 10f)
 
         if (hint == null) {
             return TextView(this).apply {
@@ -3833,28 +4000,11 @@ class CustomKeyboardService : InputMethodService() {
                 setTextColor(textColor())
                 setTypeface(getKeyTypeface())
                 textSize = effectiveFontSize
-                includeFontPadding = if (isArabic && label !in wideArabicLetters) true else false
+                // Premium (AREA 1): geometrically centred — no font
+                // padding, no translationY lift on the main letter.
+                includeFontPadding = false
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
                 background = resting
-                if (isArabic) {
-                    val isBaseline = label in baselineArabicLetters
-                    val raiseDp = if (isBaseline) {
-                        if (prefs.getString("key_font_size", "normal") == "extra_large") 0.5f else 0f
-                    } else if (label in wideArabicLetters) {
-                        when (prefs.getString("key_font_size", "normal")) {
-                            "extra_large" -> 1.5f
-                            "large" -> 1.2f
-                            else -> 0.8f
-                        }
-                    } else {
-                        when (prefs.getString("key_font_size", "normal")) {
-                            "extra_large" -> 2.5f
-                            "large" -> 1.5f
-                            else -> 1f
-                        }
-                    }
-                    translationY = -dpF(raiseDp)
-                }
                 val relCallback: ((Float, Float) -> Unit)? = if (gridX != null && gridY != null && onTapWithTouchPoint != null) {
                     { relX, relY ->
                         val ch = label.firstOrNull()?.lowercaseChar() ?: ' '
@@ -3891,44 +4041,19 @@ class CustomKeyboardService : InputMethodService() {
             setTextColor(textColor())
             setTypeface(getKeyTypeface())
             textSize = effectiveFontSize
-            includeFontPadding = if (isArabic && label !in wideArabicLetters) true else false
+            includeFontPadding = false
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
-            // Baseline letters (\u0637, \u0643, \u0641, \u062b, \u0627, \u0629, \u0638, \u062f, etc.) have no descenders; keep them centered without colliding into hints.
-            // Descender letters (\u0636, \u0635, \u064a, \u0631, \u0632, \u0648, \u0649, \u0634, \u0633, \u0642, etc.) have low tails; apply a gentle lift to stay inside key borders.
-            val raiseDp = if (isArabic) {
-                if (label in baselineArabicLetters) {
-                    if (prefs.getString("key_font_size", "normal") == "extra_large") 0.5f else 0f
-                } else if (label in wideArabicLetters) {
-                    when (prefs.getString("key_font_size", "normal")) {
-                        "extra_large" -> 1.5f
-                        "large" -> 1.2f
-                        else -> 0.8f
-                    }
-                } else {
-                    when (prefs.getString("key_font_size", "normal")) {
-                        "extra_large" -> 2.5f
-                        "large" -> 1.5f
-                        else -> 1f
-                    }
-                }
-            } else {
-                when (prefs.getString("key_font_size", "normal")) {
-                    "extra_large" -> 2f
-                    "large" -> 1.2f
-                    else -> 0.8f
-                }
-            }
-            translationY = -dpF(raiseDp)
         }
         container.addView(tvMain)
 
         val tvHint = TextView(this).apply {
             text = hint
-            setTextColor(textColor())
-            alpha = 0.55f
+            // Premium (AREA 1): 8sp hint, alpha 0.50, secondary colour.
+            setTextColor(textSecondaryColor())
+            alpha = 0.50f
             textSize = getHintFontSize(isArabic)
             setTypeface(Typeface.DEFAULT)
             includeFontPadding = false
@@ -4071,7 +4196,7 @@ class CustomKeyboardService : InputMethodService() {
         val iv = ImageView(this).apply {
             setImageResource(R.drawable.ic_globe)
             setColorFilter(textColor())
-            layoutParams = FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+            layoutParams = FrameLayout.LayoutParams(dp(ICON_GLYPH_DP), dp(ICON_GLYPH_DP), Gravity.CENTER)
         }
         container.addView(iv)
         applyKeyTouchBehavior(container, pressHighlightColor(), resting, radius) { onClick() }
@@ -4438,11 +4563,11 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
-    /** Filled, pill-shaped enter/send key drawn with a hand-built glyph (no bitmap assets)
-     *  and a Material-You-aware accent color, so it reads as part of the same design
-     *  language as the rest of the keyboard instead of a plain text character. */
+    /** Premium (AREA 1): Enter has the SAME radius as every other key
+     *  (KEY_RADIUS_DP, 6dp) — solid accent bg, white 24dp glyph. No pill,
+     *  ever. Drawn with a hand-built glyph (no bitmap assets). */
     private fun makeEnterKey(weight: Float): View {
-        val resting = keyBackground(accentColor(), PILL_RADIUS_DP)
+        val resting = keyBackground(accentColor(), KEY_RADIUS_DP)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
@@ -4456,7 +4581,7 @@ class CustomKeyboardService : InputMethodService() {
         }
         activeEnterKeyIcon = icon
         container.addView(icon)
-        applyKeyTouchBehavior(container, pressHighlightColor(), resting, PILL_RADIUS_DP) { handleEnter() }
+        applyKeyTouchBehavior(container, pressHighlightColor(), resting, KEY_RADIUS_DP) { handleEnter() }
         return container
     }
 
@@ -4464,7 +4589,9 @@ class CustomKeyboardService : InputMethodService() {
      *  match the other icon keys (a plain unicode \u21e7 character renders tiny in most fonts). */
     private fun makeShiftKey(weight: Float): View {
         val active = shiftOn || capsLock
-        val bgColor = if (active) accentTintColor() else specialKeyColor()
+        // Premium (AREA 1): active shift is SOLID accent + white icon
+        // (was the 0x46-alpha wash from the palette's shiftActiveBg).
+        val bgColor = if (active) accentColor() else specialKeyColor()
         val radius = SPECIAL_RADIUS_DP
         val resting = keyBackground(bgColor, radius, showStroke = !active)
         val container = FrameLayout(this).apply {
@@ -4570,7 +4697,6 @@ class CustomKeyboardService : InputMethodService() {
 
                     v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
                     v.background = pressedBg
-                    v.animate().scaleX(1.12f).scaleY(1.12f).setDuration(45).start()
 
                     // Schedule repeat if user holds down the delete button (380ms initial delay)
                     repeatHandler.removeCallbacks(repeatRunnable)
@@ -4620,7 +4746,6 @@ class CustomKeyboardService : InputMethodService() {
                     down = false
                     repeatHandler.removeCallbacks(repeatRunnable)
                     v.background = resting
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
 
                     if (isSwiping) {
                         if (wordsSelectedCount > 0) {
@@ -4637,7 +4762,7 @@ class CustomKeyboardService : InputMethodService() {
                                 clearWordBuffers()
                                 val tb = currentInputConnection?.getTextBeforeCursor(4000, 0)
                                 covertManager.handleBackspace(tb)
-                                refreshTopBar()
+                                refreshSuggestions()
                             }
                             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
                         } else {
@@ -4711,16 +4836,20 @@ class CustomKeyboardService : InputMethodService() {
     /** Space key: a tap inserts a space as usual. Dragging left/right before releasing moves
      *  the text cursor through the existing text instead of inserting anything, matching the
      *  space-bar cursor gesture found on most modern keyboards. Long-press activates secret Magic Force. */
+    // Premium (AREA 1): the spacebar is BLANK by default. Only when the
+    // `show_spacebar_label` pref is on does it show the language name, as
+    // a tiny 11sp secondary label. Swipe-to-move-cursor and long-press
+    // behaviour are unchanged.
     private fun makeSpaceKey(label: String, weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
         val resting = keyBackground(spacebarColor(), radius, showStroke = true)
         val pressedBg = keyBackground(pressHighlightColor(), radius)
         val tv = TextView(this).apply {
-            text = label
+            text = if (showSpacebarLabel()) label else ""
             gravity = Gravity.CENTER
-            setTextColor(if (isPixelExpressiveLayout()) textSecondaryColor() else textColor())
+            setTextColor(textSecondaryColor())
             setTypeface(getKeyTypeface())
-            textSize = getSpecialKeyFontSize()
+            textSize = 11f
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
             isClickable = true
@@ -4828,21 +4957,19 @@ class CustomKeyboardService : InputMethodService() {
                 MotionEvent.ACTION_UP -> {
                     longPressHandler.removeCallbacks(longPressRunnable)
                     v.background = resting
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
                     if (!isDragging && !isLongPressed) {
                         commitPunctuationOrSpace(" ")
                     } else if (wordBuffer.isNotEmpty() && isDragging) {
                         // Cursor was moved away from the word being typed - drop the in-progress
                         // suggestion buffer rather than keep suggesting against stale text.
                         clearWordBuffers()
-                        refreshTopBar()
+                        refreshSuggestions()
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     longPressHandler.removeCallbacks(longPressRunnable)
                     v.background = resting
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
                     true
                 }
                 else -> false
@@ -4880,7 +5007,25 @@ class CustomKeyboardService : InputMethodService() {
         } else {
             null
         }
-        return InsetDrawable(roundedDrawable(color, radiusDp, stroke), dp(insetHDp), dp(insetVDp), dp(insetHDp), dp(insetVDp))
+        val base = roundedDrawable(color, radiusDp, stroke)
+        // Premium (AREA 1): wire getGlassHighlightColor() in — a 1dp soft
+        // white top highlight on the key, only while liquid-glass
+        // translucency is active (opacity < 100) and the key is not
+        // transparent. minSdk 24, so LayerDrawable.setLayerGravity /
+        // setLayerHeight (API 23+) are safe.
+        val drawable: Drawable = if (getKeyboardOpacityPercent() < 100 && color != Color.TRANSPARENT) {
+            val highlight = GradientDrawable().apply {
+                setColor(KeyboardThemeManager.getGlassHighlightColor())
+            }
+            LayerDrawable(arrayOf(base, highlight)).apply {
+                setLayerGravity(1, Gravity.TOP)
+                setLayerHeight(1, dp(1))
+                setLayerInset(1, dp(radiusDp / 2), 0, dp(radiusDp / 2), 0)
+            }
+        } else {
+            base
+        }
+        return InsetDrawable(drawable, dp(insetHDp), dp(insetVDp), dp(insetHDp), dp(insetVDp))
     }
 
     private fun applyKeyTouchBehavior(
@@ -5070,7 +5215,7 @@ class CustomKeyboardService : InputMethodService() {
                 shiftOn = false
                 refreshAfterShiftAutoOff()
             } else {
-                refreshTopBar()
+                refreshSuggestions()
             }
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in handleKeyCommit", e)
@@ -5100,7 +5245,7 @@ class CustomKeyboardService : InputMethodService() {
             }
             handleKeyCommit(text, isLetter = false)
             if (wordBuffer.isNotEmpty()) clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in commitSymbol", e)
         }
@@ -5128,10 +5273,31 @@ class CustomKeyboardService : InputMethodService() {
             }
             handleKeyCommit(boundary, isLetter = false)
             clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in commitPunctuationOrSpace", e)
         }
+    }
+
+    /**
+     * AREA 3 (Emoji): the single commit path for every emoji entry point
+     * (panel grid, emoji row strip, emojiChip, word→emoji suggestion chip,
+     * legacy buildRow emoji rows). Behaviour:
+     *  - gated on field type (no emoji in password / number / phone / email);
+     *  - routes through handleKeyCommit(emoji, isLetter = false), so the
+     *    existing covert-processing check applies unchanged (covert logic
+     *    itself is NOT modified here);
+     *  - commits via commitText(emoji, 1) — no setComposingText, no
+     *    trailing space (deliberate change: emojiChip used to commit
+     *    "$emoji "; panel/strip never did);
+     *  - clears word buffers consistently (panel/strip previously did not).
+     */
+    private fun commitEmoji(emoji: String) {
+        if (emoji.isEmpty()) return
+        if (!isEmojiAllowedForCurrentField()) return
+        handleKeyCommit(emoji, isLetter = false)
+        clearWordBuffers()
+        refreshSuggestions()
     }
 
     private fun deleteChar() {
@@ -5155,21 +5321,43 @@ class CustomKeyboardService : InputMethodService() {
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
             }
             clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
             return
         }
 
-        // 2. Normal deletion of 1 character before the cursor
-        val textBefore = ic.getTextBeforeCursor(1, 0)
+        // 2. Normal deletion: grapheme-aware (AREA 3). The old code fetched
+        // 1 UTF-16 unit and deleted 1 unit, which split surrogate pairs /
+        // ZWJ sequences / flags / skin tones in half, leaving a broken
+        // half-emoji in the text. BreakIterator (UAX #29) finds the whole
+        // grapheme cluster before the cursor; plain text still deletes
+        // exactly 1 char. 32 units covers the longest realistic sequences
+        // (4-person family 👨‍👩‍👧‍👦 is 11 units; keycap + VS16 is 3).
+        val textBefore = ic.getTextBeforeCursor(32, 0)
+        var deleteCount = 1
+        var deletedCluster: String? = null
         if (!textBefore.isNullOrEmpty()) {
-            val charDeleted = textBefore[0]
-            DeletePeekMemory.recordDeletedChar(charDeleted, this, covertManager)
+            val text = textBefore.toString()
+            val it = BreakIterator.getCharacterInstance()
+            it.setText(text)
+            val end = it.last()
+            val start = it.previous()
+            if (end > start && start >= 0) {
+                deleteCount = end - start
+                deletedCluster = text.substring(start, end)
+            }
+            if (deletedCluster != null) {
+                if (deletedCluster.length == 1) {
+                    DeletePeekMemory.recordDeletedChar(deletedCluster[0], this, covertManager)
+                } else {
+                    DeletePeekMemory.recordDeletedChunk(deletedCluster, this, covertManager)
+                }
+            }
         }
         if (covertManager.isCovertActive) {
             val textBeforeCursor = ic.getTextBeforeCursor(4000, 0)
             covertManager.handleBackspace(textBeforeCursor)
         }
-        val deleted = ic.deleteSurroundingText(1, 0)
+        val deleted = ic.deleteSurroundingText(deleteCount, 0)
         if (!deleted) {
             // Fallback: send hardware DEL key event
             ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
@@ -5181,7 +5369,7 @@ class CustomKeyboardService : InputMethodService() {
                 touchPointBuffer.removeAt(touchPointBuffer.size - 1)
             }
         }
-        refreshTopBar()
+        refreshSuggestions()
     }
 
     private fun onShiftTapped() {
@@ -5355,7 +5543,7 @@ class CustomKeyboardService : InputMethodService() {
                 }
             }
         }
-        refreshTopBar()
+        refreshSuggestions()
     }
 
     private fun sendHardwareEnter(ic: android.view.inputmethod.InputConnection?) {
@@ -5546,7 +5734,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement, isCalculator = true)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
             return true
         }
 
@@ -5570,7 +5758,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement, isCalculator = false)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
             return true
         }
 
@@ -5582,7 +5770,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement, isCalculator = isCalculator)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
             return true
         }
 
@@ -5596,7 +5784,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement + suffix, isCalculator = false)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
             return true
         } else if (after.contains(placeholder)) {
             val idx = after.indexOf(placeholder)
@@ -5608,7 +5796,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, prefixAfterMatch + replacement + suffixAfterMatch, isCalculator = false)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
             return true
         } else if ((before + after).contains(placeholder)) {
             val combined = before + after
@@ -5620,7 +5808,7 @@ class CustomKeyboardService : InputMethodService() {
                 commitTextReliably(ic, replacement, isCalculator = false)
                 lastReplacedValue = replacement
                 clearWordBuffers()
-                refreshTopBar()
+                refreshSuggestions()
                 return true
             }
         }
@@ -5637,7 +5825,7 @@ class CustomKeyboardService : InputMethodService() {
                 commitTextReliably(ic, replacement + suffix, isCalculator = false)
                 lastReplacedValue = replacement
                 clearWordBuffers()
-                refreshTopBar()
+                refreshSuggestions()
                 return true
             } else if (after.contains(lastReplacedValue)) {
                 val idx = after.indexOf(lastReplacedValue)
@@ -5649,7 +5837,7 @@ class CustomKeyboardService : InputMethodService() {
                 commitTextReliably(ic, prefixAfterMatch + replacement + suffixAfterMatch, isCalculator = false)
                 lastReplacedValue = replacement
                 clearWordBuffers()
-                refreshTopBar()
+                refreshSuggestions()
                 return true
             } else if ((before + after).contains(lastReplacedValue)) {
                 val combined = before + after
@@ -5661,7 +5849,7 @@ class CustomKeyboardService : InputMethodService() {
                     commitTextReliably(ic, replacement, isCalculator = false)
                     lastReplacedValue = replacement
                     clearWordBuffers()
-                    refreshTopBar()
+                    refreshSuggestions()
                     return true
                 }
             }
@@ -5674,7 +5862,7 @@ class CustomKeyboardService : InputMethodService() {
             commitTextReliably(ic, replacement, isCalculator = isCalculator)
             lastReplacedValue = replacement
             clearWordBuffers()
-            refreshTopBar()
+            refreshSuggestions()
             return true
         }
 

@@ -115,18 +115,34 @@ object UserHabitsManager {
         }
     }
 
+    // Area 4 learning weights (2026-12-01): a suggestion-tap is stronger
+    // evidence than plain typing. Dictionary.recordUsedWord passes
+    // SUGGESTION_TAP_WEIGHT for chip taps, TYPED_WORD_WEIGHT otherwise.
+    // Kept small (3x, not 10x) so one mistyped tap cannot haunt
+    // suggestions; caps (top 1,500 / 400 / 300) and the 2 s debounced save
+    // are unchanged.
+    const val SUGGESTION_TAP_WEIGHT = 3
+    const val TYPED_WORD_WEIGHT = 1
+
     /**
      * Records a word typed by the user, along with the immediate previous word (prevWord)
      * and the two-words-back word (prevPrevWord) for personal unigram, bigram, and trigram learning.
+     * Area 4: [weight] scales every increment (tap = 3, typed = 1).
+     * Single-letter words ("I", "a") are learned as unigrams now (was:
+     * length >= 2, so they never gained habit weight). They still cannot
+     * START a bigram/trigram (prev-word length >= 2 below, unchanged), so
+     * "I am" is not learned as a bigram — deliberate, minimal scope.
+     * A lone non-letter character (e.g. a stray symbol) is still ignored.
      */
-    fun recordWord(word: String, prevWord: String? = null, prevPrevWord: String? = null) {
+    fun recordWord(word: String, prevWord: String? = null, prevPrevWord: String? = null, weight: Int = 1) {
         val trimmed = word.trim()
-        if (trimmed.length < 2) return
+        if (trimmed.isEmpty()) return
+        if (trimmed.length == 1 && !trimmed[0].isLetter()) return
         val lower = trimmed.lowercase()
 
         // 1. Increment frequency & preserve casing
         val currentCount = wordFrequencies[lower] ?: 0
-        wordFrequencies[lower] = currentCount + 1
+        wordFrequencies[lower] = currentCount + weight
 
         if (trimmed != lower || !wordDisplayCasing.containsKey(lower)) {
             wordDisplayCasing[lower] = trimmed
@@ -137,7 +153,7 @@ object UserHabitsManager {
         if (!p1.isNullOrEmpty() && p1.length >= 2 && p1 != lower) {
             val nextMap = bigramTransitions.getOrPut(p1) { ConcurrentHashMap() }
             val transCount = nextMap[lower] ?: 0
-            nextMap[lower] = transCount + 1
+            nextMap[lower] = transCount + weight
 
             // 3. Track trigram transition: (prevPrevWord + " " + prevWord) -> word
             val p2 = prevPrevWord?.trim()?.lowercase()
@@ -145,7 +161,7 @@ object UserHabitsManager {
                 val trigramKey = "$p2 $p1"
                 val triMap = trigramTransitions.getOrPut(trigramKey) { ConcurrentHashMap() }
                 val triCount = triMap[lower] ?: 0
-                triMap[lower] = triCount + 1
+                triMap[lower] = triCount + weight
             }
         }
 

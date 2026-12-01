@@ -58,11 +58,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        val savedTheme = prefs.getString("theme_override", "dark")
+        val savedTheme = prefs.getString("theme_override", "premium")
         val targetMode = when (savedTheme) {
             "light" -> AppCompatDelegate.MODE_NIGHT_NO
             "pitch_black", "liquid_glass" -> AppCompatDelegate.MODE_NIGHT_YES
-            "system", "material_you", "pixel_expressive", "custom" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            "system", "material_you", "pixel_expressive", "custom", "premium" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
             else -> AppCompatDelegate.MODE_NIGHT_YES
         }
         if (delegate.localNightMode != targetMode) {
@@ -153,8 +153,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateThemeSummary() {
         val tvSummary = findViewById<TextView>(R.id.tvThemeSummary) ?: return
-        val theme = prefs.getString("theme_override", "dark") ?: "dark"
+        val theme = prefs.getString("theme_override", "premium") ?: "premium"
         tvSummary.text = when (theme) {
+            "premium" -> "Premium"
             "light" -> "Light"
             "material_you" -> "Material You"
             "pixel_expressive" -> "Pixel Expressive"

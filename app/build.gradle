@@ -58,5 +58,10 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
+    // AREA 3 (Emoji): EmojiCompat with the bundled font — offline/on-device,
+    // no downloadable-font service, no network. This is the ONE new dependency.
+    implementation 'androidx.emoji2:emoji2:1.4.0'
+    implementation 'androidx.emoji2:emoji2-views:1.4.0'
+    implementation 'androidx.emoji2:emoji2-bundled:1.4.0'
     testImplementation 'junit:junit:4.13.2'
 }

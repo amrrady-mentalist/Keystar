@@ -37,7 +37,8 @@ class KeyPopupPreviewManager(
     private fun dp(v: Int): Int = (v * density + 0.5f).toInt()
     private fun dpF(v: Float): Float = v * density
 
-    val popupDiameterDp = 52
+    // Premium (AREA 1): popup 52 -> 48dp.
+    val popupDiameterDp = 48
     val itemWidthDp = 42
     val itemHeightDp = 46
 
@@ -389,7 +390,7 @@ class KeyPopupPreviewManager(
 
             variationsView.background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpF(26f)
+                cornerRadius = dpF(20f)
                 setColor(colors.bubbleBg)
                 if (colors.bubbleStroke != null) setStroke(dp(1), colors.bubbleStroke)
             }
@@ -431,7 +432,8 @@ class KeyPopupPreviewManager(
 
     private fun updateVariationsVisuals() {
         val colors = getColors()
-        val pillRadius = dpF(22f)
+        // Premium (AREA 1): variations pill radius unified to 20dp (was 22dp).
+        val pillRadius = dpF(20f)
 
         itemViews.forEach { cell ->
             val isSelected = cell.character == selectedVariation

@@ -19,6 +19,7 @@ object KeyboardThemeManager {
     const val THEME_PITCH_BLACK = "pitch_black"
     const val THEME_LIQUID_GLASS = "liquid_glass"
     const val THEME_CUSTOM = "custom"
+    const val THEME_PREMIUM = "premium"
 
     // Preference keys for the dedicated Theme page (single source of truth:
     // CustomKeyboardService references these constants, it does not redefine
@@ -50,6 +51,12 @@ object KeyboardThemeManager {
         val suggestionChipBg: Int,
         val suggestionPrimaryBg: Int,
         val suggestionPrimaryText: Int,
+        // Area 2: solid opaque backgrounds for the toolbar row and the
+        // suggestion strip. Both equal keyboardBg in every palette below;
+        // they exist as separate fields so applyCustomAndGlass() can leave
+        // them opaque while keyboardBg goes translucent below 100% opacity.
+        val topBarBg: Int,
+        val suggestionBarBg: Int,
         val dividerColor: Int,
         val popupBg: Int,
         val popupStroke: Int?,
@@ -93,7 +100,7 @@ object KeyboardThemeManager {
         return when (themeMode) {
             THEME_PITCH_BLACK, THEME_DARK, THEME_LIQUID_GLASS -> true
             THEME_LIGHT -> false
-            THEME_SYSTEM, THEME_MATERIAL_YOU, THEME_PIXEL_EXPRESSIVE -> systemDark
+            THEME_SYSTEM, THEME_MATERIAL_YOU, THEME_PIXEL_EXPRESSIVE, THEME_PREMIUM -> systemDark
             else -> true
         }
     }
@@ -167,6 +174,8 @@ object KeyboardThemeManager {
                 suggestionChipBg = 0xFF171717.toInt(),
                 suggestionPrimaryBg = 0xFF1D2D4D.toInt(),
                 suggestionPrimaryText = 0xFFD3E3FD.toInt(),
+                topBarBg = 0xFF000000.toInt(),
+                suggestionBarBg = 0xFF000000.toInt(),
                 dividerColor = 0x2DFFFFFF,
                 popupBg = 0xFF262626.toInt(),
                 popupStroke = 0xFF383838.toInt(),
@@ -193,6 +202,8 @@ object KeyboardThemeManager {
                 suggestionChipBg = 0xFFF7F8FA.toInt(),
                 suggestionPrimaryBg = 0xFFD3E3FD.toInt(),
                 suggestionPrimaryText = 0xFF041E49.toInt(),
+                topBarBg = 0xFFE9EAED.toInt(),
+                suggestionBarBg = 0xFFE9EAED.toInt(),
                 dividerColor = 0x23000000,
                 popupBg = 0xFFFFFFFF.toInt(),
                 popupStroke = 0xFFDADCE0.toInt(),
@@ -219,6 +230,8 @@ object KeyboardThemeManager {
                 suggestionChipBg = 0xFF1E2636.toInt(),
                 suggestionPrimaryBg = 0xFF194270.toInt(),
                 suggestionPrimaryText = 0xFFE6F2FF.toInt(),
+                topBarBg = 0xFF121721.toInt(),
+                suggestionBarBg = 0xFF121721.toInt(),
                 dividerColor = 0x336482AD,
                 popupBg = 0xFF2A3447.toInt(),
                 popupStroke = 0xFF4C5E7D.toInt(),
@@ -248,6 +261,8 @@ object KeyboardThemeManager {
                             suggestionChipBg = monet.neutral2_800,
                             suggestionPrimaryBg = monet.accent1_700,
                             suggestionPrimaryText = monet.accent1_100,
+                            topBarBg = monet.neutral2_900,
+                            suggestionBarBg = monet.neutral2_900,
                             dividerColor = blendWithAlpha(monet.neutral1_100, 0x2D),
                             popupBg = monet.neutral2_700,
                             popupStroke = blendWithAlpha(monet.neutral1_100, 0x30),
@@ -274,6 +289,8 @@ object KeyboardThemeManager {
                             suggestionChipBg = monet.neutral1_0,
                             suggestionPrimaryBg = monet.accent1_100,
                             suggestionPrimaryText = monet.accent1_900,
+                            topBarBg = monet.neutral2_100,
+                            suggestionBarBg = monet.neutral2_100,
                             dividerColor = blendWithAlpha(monet.neutral1_900, 0x22),
                             popupBg = monet.neutral1_0,
                             popupStroke = blendWithAlpha(monet.neutral2_700, 0x30),
@@ -302,6 +319,8 @@ object KeyboardThemeManager {
                             suggestionChipBg = 0xFF2B303A.toInt(),
                             suggestionPrimaryBg = 0xFF284266.toInt(),
                             suggestionPrimaryText = 0xFFD3E3FD.toInt(),
+                            topBarBg = 0xFF1F2329.toInt(),
+                            suggestionBarBg = 0xFF1F2329.toInt(),
                             dividerColor = 0x2DFFFFFF,
                             popupBg = 0xFF3A404D.toInt(),
                             popupStroke = 0xFF4D5566.toInt(),
@@ -328,6 +347,8 @@ object KeyboardThemeManager {
                             suggestionChipBg = 0xFFF7F9FC.toInt(),
                             suggestionPrimaryBg = 0xFFD3E3FD.toInt(),
                             suggestionPrimaryText = 0xFF041E49.toInt(),
+                            topBarBg = 0xFFE5EAF2.toInt(),
+                            suggestionBarBg = 0xFFE5EAF2.toInt(),
                             dividerColor = 0x24000000,
                             popupBg = 0xFFFFFFFF.toInt(),
                             popupStroke = 0xFFCCD4E0.toInt(),
@@ -360,6 +381,8 @@ object KeyboardThemeManager {
                             suggestionChipBg = monet.neutral2_800,
                             suggestionPrimaryBg = monet.accent1_700,
                             suggestionPrimaryText = monet.accent1_100,
+                            topBarBg = monet.accent2_900,
+                            suggestionBarBg = monet.accent2_900,
                             dividerColor = blendWithAlpha(monet.accent1_100, 0x28),
                             popupBg = monet.accent2_700,
                             popupStroke = blendWithAlpha(monet.accent1_200, 0x45),
@@ -386,6 +409,8 @@ object KeyboardThemeManager {
                             suggestionChipBg = monet.neutral1_0,
                             suggestionPrimaryBg = monet.accent1_100,
                             suggestionPrimaryText = monet.accent1_900,
+                            topBarBg = monet.accent2_50,
+                            suggestionBarBg = monet.accent2_50,
                             dividerColor = blendWithAlpha(monet.accent2_700, 0x24),
                             popupBg = monet.neutral1_0,
                             popupStroke = blendWithAlpha(monet.accent2_700, 0x38),
@@ -414,6 +439,8 @@ object KeyboardThemeManager {
                             suggestionChipBg = 0xFF212836.toInt(),
                             suggestionPrimaryBg = 0xFF004A77.toInt(),
                             suggestionPrimaryText = 0xFFC2E7FF.toInt(),
+                            topBarBg = 0xFF141821.toInt(),
+                            suggestionBarBg = 0xFF141821.toInt(),
                             dividerColor = 0x2DA8C7FA,
                             popupBg = 0xFF2E3748.toInt(),
                             popupStroke = 0xFF4A5975.toInt(),
@@ -440,6 +467,8 @@ object KeyboardThemeManager {
                             suggestionChipBg = 0xFFFFFFFF.toInt(),
                             suggestionPrimaryBg = 0xFFD3E3FD.toInt(),
                             suggestionPrimaryText = 0xFF041E49.toInt(),
+                            topBarBg = 0xFFECF1F9.toInt(),
+                            suggestionBarBg = 0xFFECF1F9.toInt(),
                             dividerColor = 0x240B57D0,
                             popupBg = 0xFFFFFFFF.toInt(),
                             popupStroke = 0xFFC7D3E6.toInt(),
@@ -450,6 +479,68 @@ object KeyboardThemeManager {
                         )
                     }
                 }
+            }
+
+            THEME_PREMIUM -> if (systemDark) {
+                // Premium dark (spec 2.1): black panel, #3A3A3C keys,
+                // #2C2C2E specials, #0A84FF accent.
+                ThemePalette(
+                    isDark = true,
+                    keyboardBg = 0xFF000000.toInt(),
+                    keyBg = 0xFF3A3A3C.toInt(),
+                    keyStroke = 0xFF48484A.toInt(),
+                    specialKeyBg = 0xFF2C2C2E.toInt(),
+                    spacebarBg = 0xFF3A3A3C.toInt(),
+                    pressBg = 0xFF545456.toInt(),
+                    textPrimary = 0xFFFFFFFF.toInt(),
+                    textSecondary = 0xFFAEAEB2.toInt(),
+                    accentBg = 0xFF0A84FF.toInt(),
+                    accentText = 0xFFFFFFFF.toInt(),
+                    shiftActiveBg = 0xFF0A84FF.toInt(),
+                    shiftActiveIcon = 0xFFFFFFFF.toInt(),
+                    suggestionChipBg = 0xFF2B2D30.toInt(),
+                    suggestionPrimaryBg = 0xFF1F3C63.toInt(),
+                    suggestionPrimaryText = 0xFFE6F2FF.toInt(),
+                    dividerColor = 0x2EFFFFFF,
+                    popupBg = 0xFF2A2A2C.toInt(),
+                    popupStroke = 0xFF4C4C4E.toInt(),
+                    popupText = 0xFFFFFFFF.toInt(),
+                    popupAccentBg = 0xFF0A84FF.toInt(),
+                    popupAccentText = 0xFFFFFFFF.toInt(),
+                    popupDots = 0xFFAEAEB2.toInt(),
+                    topBarBg = 0xFF000000.toInt(),
+                    suggestionBarBg = 0xFF000000.toInt()
+                )
+            } else {
+                // Premium light (spec 2.1): #E8EAED panel, white keys,
+                // #D2D5DA specials, #0B57D0 accent.
+                ThemePalette(
+                    isDark = false,
+                    keyboardBg = 0xFFE8EAED.toInt(),
+                    keyBg = 0xFFFFFFFF.toInt(),
+                    keyStroke = 0xFFC9CDD3.toInt(),
+                    specialKeyBg = 0xFFD2D5DA.toInt(),
+                    spacebarBg = 0xFFFFFFFF.toInt(),
+                    pressBg = 0xFFD2D5DC.toInt(),
+                    textPrimary = 0xFF1F1F1F.toInt(),
+                    textSecondary = 0xFF6B7075.toInt(),
+                    accentBg = 0xFF0B57D0.toInt(),
+                    accentText = 0xFFFFFFFF.toInt(),
+                    shiftActiveBg = 0xFF0B57D0.toInt(),
+                    shiftActiveIcon = 0xFFFFFFFF.toInt(),
+                    suggestionChipBg = 0xFFF7F8FA.toInt(),
+                    suggestionPrimaryBg = 0xFFD3E3FD.toInt(),
+                    suggestionPrimaryText = 0xFF041E49.toInt(),
+                    dividerColor = 0x23000000,
+                    popupBg = 0xFFFFFFFF.toInt(),
+                    popupStroke = 0xFFDADCE0.toInt(),
+                    popupText = 0xFF1F1F1F.toInt(),
+                    popupAccentBg = 0xFF0B57D0.toInt(),
+                    popupAccentText = 0xFFFFFFFF.toInt(),
+                    popupDots = 0xFF757575.toInt(),
+                    topBarBg = 0xFFE8EAED.toInt(),
+                    suggestionBarBg = 0xFFE8EAED.toInt()
+                )
             }
 
             // Default THEME_DARK: preserves exact original dark aesthetic
@@ -470,6 +561,8 @@ object KeyboardThemeManager {
                 suggestionChipBg = 0xFF2B2D30.toInt(),
                 suggestionPrimaryBg = 0xFF2B4266.toInt(),
                 suggestionPrimaryText = 0xFFD3E3FD.toInt(),
+                topBarBg = 0xFF1E1F21.toInt(),
+                suggestionBarBg = 0xFF1E1F21.toInt(),
                 dividerColor = 0x2DFFFFFF,
                 popupBg = 0xFF32353A.toInt(),
                 popupStroke = null,
@@ -481,33 +574,30 @@ object KeyboardThemeManager {
         }
     }
 
+    // Premium (AREA 1): 6dp rounded / 12dp pill / 2dp sharp, for every
+    // theme (was 8/16/4, with 9dp for Material You / Pixel Expressive and
+    // 6dp for liquid glass). The radius no longer changes when the user
+    // switches theme; `themeMode` is kept so callers do not change.
     fun getKeyRadiusDp(themeMode: String, keyShape: String): Int {
         return when (keyShape) {
-            SHAPE_EXPRESSIVE_PILL -> 16
-            SHAPE_SHARP -> 4
-            else -> when (themeMode) {
-                THEME_LIQUID_GLASS -> 6
-                THEME_MATERIAL_YOU, THEME_PIXEL_EXPRESSIVE -> 9
-                else -> 8
-            }
+            SHAPE_EXPRESSIVE_PILL -> 12
+            SHAPE_SHARP -> 2
+            else -> 6
         }
     }
 
+    // Premium (AREA 1): special keys share the letter-key radius
+    // (was 24dp pill / 5dp sharp). Enter included.
     fun getSpecialKeyRadiusDp(themeMode: String, keyShape: String): Int {
-        return when (keyShape) {
-            SHAPE_EXPRESSIVE_PILL -> 24
-            SHAPE_SHARP -> 5
-            else -> getKeyRadiusDp(themeMode, keyShape)
-        }
+        return getKeyRadiusDp(themeMode, keyShape)
     }
 
+    // Premium (AREA 1): the stroke is ALWAYS on when key borders are
+    // enabled, in every theme including dark / pitch-black. The old dark
+    // exception (stroke off for dark themes) is deleted. `themeMode` /
+    // `isDark` are kept so callers do not change.
     fun shouldShowKeyStroke(themeMode: String, showKeyBorders: Boolean, isDark: Boolean = true): Boolean {
-        if (!showKeyBorders) return false
-        return !isDark ||
-            themeMode == THEME_LIGHT ||
-            themeMode == THEME_LIQUID_GLASS ||
-            themeMode == THEME_MATERIAL_YOU ||
-            themeMode == THEME_PIXEL_EXPRESSIVE
+        return showKeyBorders
     }
 
     private fun blendWithAlpha(color: Int, alpha: Int): Int {
@@ -577,6 +667,9 @@ object KeyboardThemeManager {
             )
         }
 
+        // Area 2: topBarBg / suggestionBarBg are deliberately NOT touched
+        // here — the toolbar row and suggestion strip stay fully opaque
+        // even while the keyboard background goes translucent.
         val opacity = opacityPercent.coerceIn(50, 100)
         if (opacity < 100) {
             val alpha = opacity * 255 / 100

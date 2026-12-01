@@ -104,6 +104,14 @@
                     android:layout_marginTop="10dp">
 
                     <RadioButton
+                        android:id="@+id/radioThemePremium"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:saveEnabled="false"
+                        android:text="@string/theme_premium"
+                        android:textSize="14sp" />
+
+                    <RadioButton
                         android:id="@+id/radioThemeSystem"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -609,6 +617,21 @@
                     android:layout_marginBottom="10dp"
                     android:background="?attr/colorOutlineVariant" />
 
+<com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchShowSpacebarLabel"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/show_spacebar_label"
+                    android:textSize="14sp"
+                    android:textStyle="bold"
+                    android:checked="false" />
+
+<TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/show_spacebar_label_desc"
+                    android:textSize="12sp"
+                    android:textColor="?android:attr/textColorSecondary" />
 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"

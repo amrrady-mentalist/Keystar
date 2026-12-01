@@ -12,6 +12,7 @@
     <string name="theme_system">System Default</string>
     <string name="theme_light">Light Theme</string>
     <string name="theme_dark">Dark Theme</string>
+    <string name="theme_premium">Premium</string>
     <string name="theme_material_you">Material You (Wallpaper Dynamic)</string>
     <string name="theme_pixel_expressive">Pixel Expressive (M3 Dynamic)</string>
     <string name="theme_pitch_black">Pitch Black (AMOLED Pure Black)</string>
@@ -82,4 +83,6 @@
     <string name="theme_emoji_row_label">Emojis Row</string>
     <string name="theme_emoji_row_desc">Show a row of common emojis above the keyboard</string>
     <string name="theme_keys_layout_label">Keys &amp; Layout</string>
+    <string name="show_spacebar_label">Show language on spacebar</string>
+    <string name="show_spacebar_label_desc">Show a tiny language name on the spacebar (off by default — blank spacebar)</string>
 </resources>

@@ -41,11 +41,11 @@ class ThemeActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        val savedTheme = prefs.getString("theme_override", "dark")
+        val savedTheme = prefs.getString("theme_override", "premium")
         val targetMode = when (savedTheme) {
             "light" -> AppCompatDelegate.MODE_NIGHT_NO
             "pitch_black", "liquid_glass" -> AppCompatDelegate.MODE_NIGHT_YES
-            "system", "material_you", "pixel_expressive", "custom" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            "system", "material_you", "pixel_expressive", "custom", "premium" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
             else -> AppCompatDelegate.MODE_NIGHT_YES
         }
         if (delegate.localNightMode != targetMode) {
@@ -83,7 +83,7 @@ class ThemeActivity : AppCompatActivity() {
         val themeGroup = findViewById<RadioGroup>(R.id.themeRadioGroup)
 
         isUpdatingThemeUi = true
-        val targetRadioId = when (prefs.getString("theme_override", "dark")) {
+        val targetRadioId = when (prefs.getString("theme_override", "premium")) {
             "light" -> R.id.radioThemeLight
             "material_you" -> R.id.radioThemeMaterialYou
             "pixel_expressive" -> R.id.radioThemePixelExpressive
@@ -91,7 +91,9 @@ class ThemeActivity : AppCompatActivity() {
             "liquid_glass" -> R.id.radioThemeLiquidGlass
             "system" -> R.id.radioThemeSystem
             "custom" -> R.id.radioThemeCustom
-            else -> R.id.radioThemeDark
+            "premium" -> R.id.radioThemePremium
+            "dark" -> R.id.radioThemeDark
+            else -> R.id.radioThemePremium
         }
         themeGroup.check(targetRadioId)
         updateCustomColourViews()
@@ -107,9 +109,10 @@ class ThemeActivity : AppCompatActivity() {
                 R.id.radioThemePitchBlack -> "pitch_black" to AppCompatDelegate.MODE_NIGHT_YES
                 R.id.radioThemeLiquidGlass -> "liquid_glass" to AppCompatDelegate.MODE_NIGHT_YES
                 R.id.radioThemeCustom -> "custom" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                R.id.radioThemePremium -> "premium" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                 else -> "system" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
             }
-            val currentPref = prefs.getString("theme_override", "dark")
+            val currentPref = prefs.getString("theme_override", "premium")
             if (currentPref != value) {
                 isUpdatingThemeUi = true
                 prefs.edit().putString("theme_override", value).apply()
@@ -278,7 +281,17 @@ class ThemeActivity : AppCompatActivity() {
     // (5) Fonts -----------------------------------------------------------
     private fun setupFontStyle() {
         val fontStyleGroup = findViewById<RadioGroup>(R.id.fontStyleRadioGroup)
-        when (prefs.getString("font_style", "bold")) {
+        // Premium (AREA 1): when no font was ever picked and the theme is
+        // Premium, the effective default is "system" (regular) — mirror
+        // CustomKeyboardService.getFontStyle().
+        val effectiveFont = if (prefs.contains("font_style")) {
+            prefs.getString("font_style", "bold")
+        } else if ((prefs.getString("theme_override", "premium") ?: "premium") == "premium") {
+            "system"
+        } else {
+            "bold"
+        }
+        when (effectiveFont) {
             "system" -> findViewById<RadioButton>(R.id.radioFontSystem).isChecked = true
             "pixel_sans" -> findViewById<RadioButton>(R.id.radioFontPixelSans)?.isChecked = true
             else -> findViewById<RadioButton>(R.id.radioFontBold).isChecked = true
@@ -364,6 +377,14 @@ class ThemeActivity : AppCompatActivity() {
             CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
         }
 
+        // Premium (AREA 1): optional spacebar language label (default off).
+        val switchShowSpacebarLabel = findViewById<MaterialSwitch>(R.id.switchShowSpacebarLabel)
+        switchShowSpacebarLabel?.isChecked = prefs.getBoolean("show_spacebar_label", false)
+        switchShowSpacebarLabel?.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("show_spacebar_label", isChecked).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+        }
+
         val widthGroup = findViewById<RadioGroup>(R.id.widthRadioGroup)
         when (prefs.getString("button_width", "wide")) {
             "standard" -> findViewById<RadioButton>(R.id.radioWidthStandard).isChecked = true
@@ -390,7 +411,7 @@ class ThemeActivity : AppCompatActivity() {
     // Preview -------------------------------------------------------------
     private fun updatePreview() {
         try {
-            val theme = prefs.getString("theme_override", "dark") ?: "dark"
+            val theme = prefs.getString("theme_override", "premium") ?: "premium"
             val palette = KeyboardThemeManager.resolvePalette(this, theme)
             vThemePreview.setBackgroundColor(palette.keyboardBg)
             val customColour = if (theme == "custom") {
