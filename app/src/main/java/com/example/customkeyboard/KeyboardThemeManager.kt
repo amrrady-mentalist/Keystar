@@ -190,11 +190,11 @@ object KeyboardThemeManager {
             THEME_PITCH_BLACK -> ThemePalette(
                 isDark = true,
                 keyboardBg = 0xFF000000.toInt(),
-                keyBg = 0xFF141414.toInt(),
+                keyBg = 0xFF242424.toInt(),
                 keyStroke = 0xFF262626.toInt(),
-                specialKeyBg = 0xFF212121.toInt(),
-                spacebarBg = 0xFF1A1A1A.toInt(),
-                pressBg = 0xFF363636.toInt(),
+                specialKeyBg = 0xFF2E2E2E.toInt(),
+                spacebarBg = 0xFF242424.toInt(),
+                pressBg = 0xFF383838.toInt(),
                 textPrimary = 0xFFFFFFFF.toInt(),
                 textSecondary = 0xFF9E9E9E.toInt(),
                 accentBg = 0xFF5A95FF.toInt(),
@@ -217,10 +217,10 @@ object KeyboardThemeManager {
 
             THEME_LIGHT -> ThemePalette(
                 isDark = false,
-                keyboardBg = 0xFFE9EAED.toInt(),
+                keyboardBg = 0xFFE8EAED.toInt(),
                 keyBg = 0xFFFFFFFF.toInt(),
                 keyStroke = 0xFFD5D8DF.toInt(),
-                specialKeyBg = 0xFFDFE0E6.toInt(),
+                specialKeyBg = 0xFFD2D5DA.toInt(),
                 spacebarBg = 0xFFFFFFFF.toInt(),
                 pressBg = 0xFFD2D5DC.toInt(),
                 textPrimary = 0xFF1F1F1F.toInt(),
@@ -236,8 +236,8 @@ object KeyboardThemeManager {
                 suggestionChipBg = 0xFFF7F8FA.toInt(),
                 suggestionPrimaryBg = 0xFFD3E3FD.toInt(),
                 suggestionPrimaryText = 0xFF041E49.toInt(),
-                topBarBg = 0xFFE9EAED.toInt(),
-                suggestionBarBg = 0xFFE9EAED.toInt(),
+                topBarBg = 0xFFE8EAED.toInt(),
+                suggestionBarBg = 0xFFE8EAED.toInt(),
                 dividerColor = 0x23000000,
                 popupBg = 0xFFFFFFFF.toInt(),
                 popupStroke = 0xFFDADCE0.toInt(),
@@ -250,10 +250,10 @@ object KeyboardThemeManager {
             THEME_LIQUID_GLASS -> ThemePalette(
                 isDark = true,
                 keyboardBg = 0xFF121721.toInt(),
-                keyBg = 0xFF242C3C.toInt(),
+                keyBg = 0xFF2E3849.toInt(),
                 keyStroke = 0xFF3D4B63.toInt(),
-                specialKeyBg = 0xFF1B2230.toInt(),
-                spacebarBg = 0xFF283244.toInt(),
+                specialKeyBg = 0xFF232C3D.toInt(),
+                spacebarBg = 0xFF2E3849.toInt(),
                 pressBg = 0xFF39465E.toInt(),
                 textPrimary = 0xFFF4F7FC.toInt(),
                 textSecondary = 0xFF90A0B8.toInt(),
@@ -339,10 +339,10 @@ object KeyboardThemeManager {
                         ThemePalette(
                             isDark = true,
                             keyboardBg = 0xFF1F2329.toInt(),
-                            keyBg = 0xFF333842.toInt(),
+                            keyBg = 0xFF3A4049.toInt(),
                             keyStroke = 0xFF444A57.toInt(),
-                            specialKeyBg = 0xFF282D36.toInt(),
-                            spacebarBg = 0xFF333842.toInt(),
+                            specialKeyBg = 0xFF2E333E.toInt(),
+                            spacebarBg = 0xFF3A4049.toInt(),
                             pressBg = 0xFF474E5C.toInt(),
                             textPrimary = 0xFFF2F4F8.toInt(),
                             textSecondary = 0xFFA5AEBC.toInt(),
@@ -459,10 +459,10 @@ object KeyboardThemeManager {
                         ThemePalette(
                             isDark = true,
                             keyboardBg = 0xFF141821.toInt(),
-                            keyBg = 0xFF282F3D.toInt(),
+                            keyBg = 0xFF2E3648.toInt(),
                             keyStroke = 0xFF3A4458.toInt(),
-                            specialKeyBg = 0xFF1E2636.toInt(),
-                            spacebarBg = 0xFF2D3545.toInt(),
+                            specialKeyBg = 0xFF242C3D.toInt(),
+                            spacebarBg = 0xFF2E3648.toInt(),
                             pressBg = 0xFF3D485E.toInt(),
                             textPrimary = 0xFFF1F5FC.toInt(),
                             textSecondary = 0xFF9AA7BD.toInt(),
@@ -516,23 +516,27 @@ object KeyboardThemeManager {
             }
 
             THEME_PREMIUM -> if (systemDark) {
-                // Premium dark (spec 2.1, V3: key #38393B to match the
-                // Gboard/Apple dark reference, was #3A3A3C): black panel,
-                // #38393B keys, #2C2C2E specials, #0A84FF accent.
+                // V3-fix1 (PixelBoard/Gboard, exact): Premium dark is now
+                // the Gboard dark palette, measured from Amr's screenshot:
+                // panel #1E1F21, keys #38393B, specials #454746 (LIGHTER
+                // than letters — the v3 darker specials + black panel is
+                // what read as "almost all the same and pitch black"),
+                // Enter #A8C7FA + dark-navy glyph, labels #E2E3E5. It
+                // differs from Dark only by following system night mode.
                 ThemePalette(
                     isDark = true,
-                    keyboardBg = 0xFF000000.toInt(),
+                    keyboardBg = 0xFF1E1F21.toInt(),
                     keyBg = 0xFF38393B.toInt(),
                     keyStroke = 0xFF48484A.toInt(),
-                    specialKeyBg = 0xFF2C2C2E.toInt(),
+                    specialKeyBg = 0xFF454746.toInt(),
                     spacebarBg = 0xFF38393B.toInt(),
                     pressBg = 0xFF545456.toInt(),
-                    textPrimary = 0xFFFFFFFF.toInt(),
+                    textPrimary = 0xFFE2E3E5.toInt(),
                     textSecondary = 0xFFAEAEB2.toInt(),
-                    accentBg = 0xFF0A84FF.toInt(),
-                    accentText = 0xFFFFFFFF.toInt(),
-                    shiftActiveBg = 0xFF0A84FF.toInt(),
-                    shiftActiveIcon = 0xFFFFFFFF.toInt(),
+                    accentBg = 0xFFA8C7FA.toInt(),
+                    accentText = 0xFF041E49.toInt(),
+                    shiftActiveBg = 0xFFA8C7FA.toInt(),
+                    shiftActiveIcon = 0xFF041E49.toInt(),
                     suggestionChipBg = 0xFF2B2D30.toInt(),
                     suggestionPrimaryBg = 0xFF1F3C63.toInt(),
                     suggestionPrimaryText = 0xFFE6F2FF.toInt(),
@@ -540,11 +544,11 @@ object KeyboardThemeManager {
                     popupBg = 0xFF2A2A2C.toInt(),
                     popupStroke = 0xFF4C4C4E.toInt(),
                     popupText = 0xFFFFFFFF.toInt(),
-                    popupAccentBg = 0xFF0A84FF.toInt(),
-                    popupAccentText = 0xFFFFFFFF.toInt(),
+                    popupAccentBg = 0xFFA8C7FA.toInt(),
+                    popupAccentText = 0xFF041E49.toInt(),
                     popupDots = 0xFFAEAEB2.toInt(),
-                    topBarBg = 0xFF000000.toInt(),
-                    suggestionBarBg = 0xFF000000.toInt()
+                    topBarBg = 0xFF1E1F21.toInt(),
+                    suggestionBarBg = 0xFF1E1F21.toInt()
                 )
             } else {
                 // Premium light (spec 2.1): #E8EAED panel, white keys,
@@ -578,21 +582,21 @@ object KeyboardThemeManager {
                 )
             }
 
-            // Default THEME_DARK (V3): Gboard/Apple dark blend — black
-            // panel (#000000, was #1E1F21), #38393B letter keys (Gboard
-            // dark / Apple dark), #2C2C2E special keys (was same as
-            // letters, so specials now read as a distinct, quieter row),
-            // light-blue Enter #A8C7FA with dark-navy glyph, exactly as
-            // in the Gboard dark reference. Spacebar stays #38393B.
+            // V3-fix1 (PixelBoard/Gboard, exact): measured from Amr's
+            // Gboard screenshot — panel #1E1F21 (NOT black), keys #38393B,
+            // specials #454746 (lighter than letters), spacebar #38393B,
+            // Enter #A8C7FA + #041E49 glyph, labels #E2E3E5 (median glyph
+            // colour). The v3 black panel + #2C2C2E specials read as one
+            // pitch-black slab; these three distinct greys are the fix.
             else -> ThemePalette(
                 isDark = true,
-                keyboardBg = 0xFF000000.toInt(),
+                keyboardBg = 0xFF1E1F21.toInt(),
                 keyBg = 0xFF38393B.toInt(),
                 keyStroke = 0xFF47494D.toInt(),
-                specialKeyBg = 0xFF2C2C2E.toInt(),
+                specialKeyBg = 0xFF454746.toInt(),
                 spacebarBg = 0xFF38393B.toInt(),
                 pressBg = 0xFF4D4E52.toInt(),
-                textPrimary = 0xFFFFFFFF.toInt(),
+                textPrimary = 0xFFE2E3E5.toInt(),
                 textSecondary = 0xFF9AA0A6.toInt(),
                 accentBg = 0xFFA8C7FA.toInt(),
                 accentText = 0xFF041E49.toInt(),
@@ -606,7 +610,7 @@ object KeyboardThemeManager {
                 dividerColor = 0x2DFFFFFF,
                 popupBg = 0xFF32353A.toInt(),
                 popupStroke = null,
-                popupText = 0xFFFFFFFF.toInt(),
+                popupText = 0xFFE2E3E5.toInt(),
                 popupAccentBg = 0xFFA8C7FA.toInt(),
                 popupAccentText = 0xFF041E49.toInt(),
                 popupDots = 0xFFB0B0B0.toInt()
@@ -614,18 +618,20 @@ object KeyboardThemeManager {
         }
     }
 
-    // V3 (2026-12-01, reference-driven): 11dp rounded / 20dp pill /
-    // 2dp sharp, for every theme. Amr's references (Gboard dark, Apple
-    // light/dark) all show rounder keys than v2's 6dp — ~10-12dp on a
-    // ~52dp key, still rectangular, not pill. The radius no longer
-    // changes when the user switches theme; `themeMode` is kept so
-    // callers do not change. Key POSITIONS, weights and language grids
-    // are untouched — this is look only.
+    // V3-fix1 (PixelBoard Belka, exact): Rounded and Pill are BOTH the pill
+    // radius — 22dp, which is half the visible key height at Normal
+    // (60dp row - 2x8dp inset = 44dp). PixelBoard states no dp number;
+    // it only forces Gboard's Belka flags (belka_rounded_keyboard,
+    // more_pill_keys, enable_rounded_keys), and a pill key's radius is
+    // its height / 2 by definition. CustomKeyboardService computes the
+    // exact pill per height pref; this 22dp is the Normal-height value
+    // for callers without a row height. Sharp stays 2dp. This supersedes
+    // v3's 11dp rounded / 20dp pill (which Amr said did not match Gboard).
     fun getKeyRadiusDp(themeMode: String, keyShape: String): Int {
         return when (keyShape) {
-            SHAPE_EXPRESSIVE_PILL -> 20
+            SHAPE_EXPRESSIVE_PILL -> 22
             SHAPE_SHARP -> 2
-            else -> 11
+            else -> 22
         }
     }
 
@@ -635,12 +641,17 @@ object KeyboardThemeManager {
         return getKeyRadiusDp(themeMode, keyShape)
     }
 
-    // Premium (AREA 1): the stroke is ALWAYS on when key borders are
-    // enabled, in every theme including dark / pitch-black. The old dark
-    // exception (stroke off for dark themes) is deleted. `themeMode` /
-    // `isDark` are kept so callers do not change.
+    // V3-fix1 (PixelBoard/Gboard, exact): the stroke is ALWAYS OFF.
+    // Gboard / PixelBoard Belka keys have no outline — separation is
+    // colour + gap only. All 15 keyBackground() call sites now pass
+    // showStroke = false as well; this gate is the second lock, so no
+    // code path can paint a key outline. The Theme page "key borders"
+    // switch (show_key_borders) is now a no-op and is kept only so the
+    // preference does not crash on read; hiding it is a later UI pass.
+    // `themeMode` / `showKeyBorders` / `isDark` are kept so callers
+    // do not change.
     fun shouldShowKeyStroke(themeMode: String, showKeyBorders: Boolean, isDark: Boolean = true): Boolean {
-        return showKeyBorders
+        return false
     }
 
     private fun blendWithAlpha(color: Int, alpha: Int): Int {

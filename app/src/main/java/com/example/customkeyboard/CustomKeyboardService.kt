@@ -152,55 +152,71 @@ class CustomKeyboardService : InputMethodService() {
         return prefs.getBoolean("show_key_borders", true)
     }
 
+    // V3-fix1 (PixelBoard Belka, exact): pill radius = half the VISIBLE key
+    // height. PixelBoard only flips Gboard's Belka flags
+    // (belka_rounded_keyboard, more_pill_keys, enable_rounded_keys) — it
+    // states no dp number; a pill key by definition has radius = height/2.
+    // Visible height = row height - 2 * KEY_INSET_V_DP, so at Normal
+    // (60dp row, 8dp inset) the pill radius is 22dp. Sharp keeps 2dp.
     private fun getKeyRadiusDp(): Int {
-        return KeyboardThemeManager.getKeyRadiusDp(getThemeMode(), getKeyShape())
+        return if (getKeyShape() == KeyboardThemeManager.SHAPE_SHARP) {
+            KeyboardThemeManager.getKeyRadiusDp(getThemeMode(), getKeyShape())
+        } else {
+            (getRowHeightDp() - 2 * KEY_INSET_V_DP) / 2
+        }
     }
 
     private val KEY_RADIUS_DP: Int
         get() = getKeyRadiusDp()
 
     private val SPECIAL_RADIUS_DP: Int
-        get() = KeyboardThemeManager.getSpecialKeyRadiusDp(getThemeMode(), getKeyShape())
+        get() = getKeyRadiusDp()
 
     private val PILL_RADIUS_DP = 24
     // Premium (AREA 1): 24dp icon glyphs (shift / backspace / globe / Enter).
     private val ICON_GLYPH_DP = 24
-    private val KEY_INSET_V_DP = 3
-    // V3: soft bottom shadow depth (1dp) — the Gboard/Apple references
-    // show keys sitting slightly raised, with a faint shadow at the
-    // bottom edge. Applied in keyBackground() as a dark layer peeking
-    // 1dp out under the key face; no elevation API is used (IME views).
-    private val KEY_SHADOW_DP = 1
+    // V3-fix1 (PixelBoard/Gboard, exact): vertical inset 8dp. Measured
+    // from Amr's Gboard screenshot (932px wide, ~360dp phone, 2.59 px/dp):
+    // key height 112px = 43dp, row pitch 156px = 60dp, vertical gap
+    // 43px = 16.6dp -> 8dp inset each side (16dp gap, 44dp visible key).
+    private val KEY_INSET_V_DP = 8
+    // V3-fix1: shadow OFF (0dp). Gboard / PixelBoard Belka keys are flat —
+    // the screenshot's vertical gap is uniform panel colour (#1E1F21),
+    // no shadow strip under any key. The v3 1dp shadow layer is kept in
+    // keyBackground() but with 0dp inset it is fully covered by the face.
+    private val KEY_SHADOW_DP = 0
     // Premium (AREA 1): top corners of the keyboard PANEL itself (18dp).
     private val PANEL_TOP_RADIUS_DP = 18
 
-    // Premium (AREA 1): uniform 3dp horizontal inset on every key, so the
-    // visible gap is 6dp on both axes (vertical inset is KEY_INSET_V_DP = 3).
-    // The button_width pref no longer changes the gap.
+    // V3-fix1 (PixelBoard/Gboard, exact): 2dp horizontal inset. Measured:
+    // key width 80px = 31dp, pitch 92px = 36dp, horizontal gap 12px = 4.6dp
+    // -> 2dp inset each side (4dp gap, 32dp visible key on a 360dp screen).
     private fun getKeyInsetHDp(): Int {
-        return 3
+        return 2
     }
 
-    // Premium (AREA 1): row heights 46 / 52 / 56 / 62dp (was 44 / 48 / 54 / 60).
+    // V3-fix1 (PixelBoard/Gboard, exact): row pitch measured 156px = 60dp
+    // at Normal (was 52dp). Ladder keeps the old +6/+4/+6 steps, shifted +8.
     private fun getRowHeightDp(): Int {
         return when (prefs.getString("keyboard_height", "normal")) {
-            "compact" -> 46
-            "tall" -> 56
-            "extra_tall" -> 62
-            else -> 52
+            "compact" -> 54
+            "tall" -> 64
+            "extra_tall" -> 70
+            else -> 60
         }
     }
 
-    // Fix 2: ONE top-bar height again (pre-v2 values). The single row
-    // is 46dp at Normal — the v2 split was 40dp toolbar + 44dp strip
-    // (85dp total), which is why the keyboard grew taller and the top
-    // looked like a separate band stuck on.
+    // Fix 2: ONE top-bar height again. The single row is 50dp at Normal
+    // (V3-fix1, measured from Amr's Gboard screenshot) — the v2 split was
+    // 40dp toolbar + 44dp strip (85dp total), which is why the keyboard
+    // grew taller and the top looked like a separate band stuck on.
+    // V3-fix1: suggestion strip measured ~130px = 50dp at Normal (was 46dp).
     private fun getTopBarHeightDp(): Int {
         return when (prefs.getString("keyboard_height", "normal")) {
-            "compact" -> 42
-            "tall" -> 50
-            "extra_tall" -> 54
-            else -> 46
+            "compact" -> 46
+            "tall" -> 54
+            "extra_tall" -> 58
+            else -> 50
         }
     }
 
@@ -940,7 +956,7 @@ class CustomKeyboardService : InputMethodService() {
      * rounds the TOP corners of the keyboard panel / root view itself
      * (18dp, topLeft/topRight only); bottom corners stay square/flush, as
      * normal for an IME. This is NOT the keys (they keep their own
-     * 11dp radius, V3) and NOT the host app's message input field. Implemented by
+     * pill radius, V3-fix1) and NOT the host app's message input field. Implemented by
      * painting the root background as a top-rounded GradientDrawable; the
      * window decor view is transparent (see applyWindowChrome) so the
      * square window does not show through the rounded corners. Child views
@@ -1156,7 +1172,7 @@ class CustomKeyboardService : InputMethodService() {
     // ---------- top bar: ONE single row (Fix 2) ----------
     //
     // Amr's correction (2026-12-01): the v2 two-row split was wrong.
-    // The bar is ONE row again, ~46dp at Normal, exactly as before v2.
+    // The bar is ONE row again, 50dp at Normal (V3-fix1).
     // V3 (2026-12-01): mic on the LEFT, suggestions in the middle,
     // clipboard + settings on the RIGHT; the emoji icon is removed
     // from this row (emoji stays on the bottom row + emoji panel):
@@ -3451,7 +3467,7 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun makeNumpadToggleKey(weight: Float = 1f): View {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         val numpadFontSize = when (prefs.getString("key_font_size", "normal")) {
             "small" -> 9.5f
             "large" -> 12f
@@ -3481,7 +3497,7 @@ class CustomKeyboardService : InputMethodService() {
         onClick: () -> Unit
     ): TextView {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
@@ -3888,7 +3904,7 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun makeNumberKey(label: String, weight: Float, onClick: () -> Unit): TextView {
-        val resting = keyBackground(keyColor(), KEY_RADIUS_DP, showStroke = true)
+        val resting = keyBackground(keyColor(), KEY_RADIUS_DP, showStroke = false)
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
@@ -3904,7 +3920,7 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun makeNumberSpecialKey(label: String, weight: Float, onClick: () -> Unit): TextView {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
@@ -3919,7 +3935,7 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun makeNumberSpaceKey(weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
@@ -3956,7 +3972,7 @@ class CustomKeyboardService : InputMethodService() {
         val keyBgColor = if (isCovert) accentColor() else specialKeyColor()
         val textCl = if (isCovert) enterIconColor() else textColor()
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(keyBgColor, radius, showStroke = showKeyBorders())
+        val resting = keyBackground(keyBgColor, radius, showStroke = false)
         val pressedBg = keyBackground(pressHighlightColor(), radius)
 
         val tv = TextView(this).apply {
@@ -4021,7 +4037,7 @@ class CustomKeyboardService : InputMethodService() {
         totalUnits: Float? = null,
         onClick: () -> Unit
     ): View {
-        val resting = keyBackground(keyColor(), KEY_RADIUS_DP, showStroke = true)
+        val resting = keyBackground(keyColor(), KEY_RADIUS_DP, showStroke = false)
         val lookupKey = if (label.length == 1) label.lowercase() else label
         val rawVariations = KeyboardLayoutData.characterVariations[label] ?: KeyboardLayoutData.characterVariations[lookupKey]
         val twoRowSplit = KeyboardLayoutData.twoRowVariations[label] ?: KeyboardLayoutData.twoRowVariations[lookupKey]
@@ -4170,7 +4186,7 @@ class CustomKeyboardService : InputMethodService() {
         onClick: () -> Unit
     ): TextView {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         return TextView(this).apply {
             text = label
             gravity = Gravity.CENTER
@@ -4185,7 +4201,7 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun makeCommaEmojiKey(weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
@@ -4252,7 +4268,7 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun makeGlobeKey(weight: Float, onClick: () -> Unit): View {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
@@ -4269,7 +4285,7 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun makeArabicCommaEmojiKey(weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
@@ -4333,7 +4349,7 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun makeArabicPeriodTashkeelKey(weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
@@ -4627,9 +4643,9 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
-    /** Premium (AREA 1): Enter has the SAME radius as every other key
-     *  (KEY_RADIUS_DP, 11dp in V3) — solid accent bg, white 24dp glyph.
-     *  No pill, ever. Drawn with a hand-built glyph (no bitmap assets). */
+    /** V3-fix1: Enter has the SAME radius as every other key
+     *  (KEY_RADIUS_DP, pill radius) — solid accent bg, white 24dp glyph.
+     *  Drawn with a hand-built glyph (no bitmap assets). */
     private fun makeEnterKey(weight: Float): View {
         val resting = keyBackground(accentColor(), KEY_RADIUS_DP)
         val container = FrameLayout(this).apply {
@@ -4657,7 +4673,7 @@ class CustomKeyboardService : InputMethodService() {
         // (was the 0x46-alpha wash from the palette's shiftActiveBg).
         val bgColor = if (active) accentColor() else specialKeyColor()
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(bgColor, radius, showStroke = !active)
+        val resting = keyBackground(bgColor, radius, showStroke = false)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
@@ -4677,7 +4693,7 @@ class CustomKeyboardService : InputMethodService() {
      *  and dragging left performs swipe-to-delete with live word-by-word highlight in the text field. */
     private fun makeBackspaceKey(weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+        val resting = keyBackground(specialKeyColor(), radius, showStroke = false)
         val pressedBg = keyBackground(pressHighlightColor(), radius)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
@@ -4906,7 +4922,7 @@ class CustomKeyboardService : InputMethodService() {
     // behaviour are unchanged.
     private fun makeSpaceKey(label: String, weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(spacebarColor(), radius, showStroke = true)
+        val resting = keyBackground(spacebarColor(), radius, showStroke = false)
         val pressedBg = keyBackground(pressHighlightColor(), radius)
         val tv = TextView(this).apply {
             text = if (showSpacebarLabel()) label else ""
@@ -5072,11 +5088,10 @@ class CustomKeyboardService : InputMethodService() {
             null
         }
         val base = roundedDrawable(color, radiusDp, stroke)
-        // V3: soft bottom shadow — a dark rounded layer behind the key
-        // face, pushed 1dp down, with the face lifted 1dp, so a 1dp
-        // shadow strip shows at the bottom edge (Gboard/Apple depth).
-        // Skipped for transparent keys, where a shadow would float on
-        // nothing. Stronger in dark (~35% black) than in light (~16%).
+        // V3-fix1: shadow is OFF (KEY_SHADOW_DP = 0) — Gboard / PixelBoard
+        // Belka keys are flat; the screenshot shows no shadow strip.
+        // The layer code below is kept but with 0dp inset the shadow
+        // layer is fully covered by the face. Skipped for transparent keys.
         val useShadow = color != Color.TRANSPARENT
         val shadow = if (useShadow) {
             GradientDrawable().apply {
