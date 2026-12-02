@@ -193,6 +193,13 @@ class MainActivity : AppCompatActivity() {
             CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
         }
 
+        val switchShowKeyHints = findViewById<MaterialSwitch>(R.id.switchShowKeyHints)
+        switchShowKeyHints?.isChecked = prefs.getBoolean("show_key_hints", true)
+        switchShowKeyHints?.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("show_key_hints", isChecked).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+        }
+
         updateMicPermissionUi()
 
         val widthGroup = findViewById<RadioGroup>(R.id.widthRadioGroup)

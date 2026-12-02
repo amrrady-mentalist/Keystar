@@ -134,6 +134,10 @@ class CustomKeyboardService : InputMethodService() {
         return prefs.getBoolean("show_key_borders", true)
     }
 
+    private fun showKeyHints(): Boolean {
+        return prefs.getBoolean("show_key_hints", true)
+    }
+
     private fun getKeyRadiusDp(): Int {
         return KeyboardThemeManager.getKeyRadiusDp(getThemeMode(), getKeyShape())
     }
@@ -215,11 +219,9 @@ class CustomKeyboardService : InputMethodService() {
             val screenWidthPx = resources.displayMetrics.widthPixels
             // In standard Arabic phone layouts, letter rows contain 11 keys across
             val estKeyWidthPx = (screenWidthPx / 11f) * weight
-            val hInset = dp(getKeyInsetHDp())
-            // Safe horizontal printable width inside the key background with padding
-            val safeWidthPx = estKeyWidthPx - (hInset * 2 + dpF(3.5f))
-            // Safe vertical printable height inside the key
-            val safeHeightPx = dp(getRowHeightDp()) - dp(7)
+            // Keys no longer apply internal view padding; allow full cell width/height minus a slim margin
+            val safeWidthPx = estKeyWidthPx - dpF(2f)
+            val safeHeightPx = (dp(getRowHeightDp()) - dp(2)).toFloat()
 
             var scale = 1f
             if (textWidth > 0f && textWidth > safeWidthPx) {
@@ -724,6 +726,14 @@ class CustomKeyboardService : InputMethodService() {
         render()
     }
 
+    private fun toggleKeyHints() {
+        val newVal = !showKeyHints()
+        prefs.edit().putBoolean("show_key_hints", newVal).apply()
+        val msg = if (newVal) getString(R.string.key_hints_shown) else getString(R.string.key_hints_hidden)
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        render()
+    }
+
     private fun applyWindowChrome() {
         val win = window?.window
         win?.navigationBarColor = bgColor()
@@ -1095,21 +1105,33 @@ class CustomKeyboardService : InputMethodService() {
         bar.addView(toolbarIconButton(R.drawable.ic_clipboard, "Clipboard") {
             switchMode(Mode.CLIPBOARD)
         })
-        bar.addView(toolbarIconButton(R.drawable.ic_grid, "Font Quick Switch") {
-            toggleFontStyle()
-        })
+        val hintsVisible = showKeyHints()
+        bar.addView(
+            toolbarIconButton(
+                drawableResId = if (hintsVisible) R.drawable.ic_key_hints else R.drawable.ic_key_hints_off,
+                contentDesc = if (hintsVisible) "Hide Key Characters" else "Show Key Characters",
+                tintColor = if (hintsVisible) accentColor() else textSecondaryColor()
+            ) {
+                toggleKeyHints()
+            }
+        )
 
         return bar
     }
 
-    private fun toolbarIconButton(drawableResId: Int, contentDesc: String, onClick: () -> Unit): View {
+    private fun toolbarIconButton(
+        drawableResId: Int,
+        contentDesc: String,
+        tintColor: Int = textColor(),
+        onClick: () -> Unit
+    ): View {
         val size = dp(32)
         val pad = dp(5)
         return FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
             val iv = ImageView(this@CustomKeyboardService).apply {
                 setImageResource(drawableResId)
-                setColorFilter(textColor())
+                setColorFilter(tintColor)
                 contentDescription = contentDesc
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 setPadding(pad, pad, pad, pad)
@@ -2961,6 +2983,8 @@ class CustomKeyboardService : InputMethodService() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            clipChildren = false
+            clipToPadding = false
         }
         val fontSize = when {
             isEmoji -> getEmojiFontSize()
@@ -2984,6 +3008,8 @@ class CustomKeyboardService : InputMethodService() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            clipChildren = false
+            clipToPadding = false
         }
         val keys = KeyboardLayoutData.englishRows[0]
         val hints = KeyboardLayoutData.englishHints[0]
@@ -3012,6 +3038,8 @@ class CustomKeyboardService : InputMethodService() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            clipChildren = false
+            clipToPadding = false
         }
         row.addView(spacer(0.5f))
         val keys = KeyboardLayoutData.englishRows[1]
@@ -3042,6 +3070,8 @@ class CustomKeyboardService : InputMethodService() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            clipChildren = false
+            clipToPadding = false
         }
         row.addView(makeShiftKey(weight = 1.5f))
         val keys = KeyboardLayoutData.englishRows[2]
@@ -3402,6 +3432,8 @@ class CustomKeyboardService : InputMethodService() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            clipChildren = false
+            clipToPadding = false
         }
         val expressive = isPixelExpressiveLayout()
         val altW = if (expressive) 1.35f else 1.5f
@@ -3761,57 +3793,6 @@ class CustomKeyboardService : InputMethodService() {
         val isArabic = currentLang == Lang.AR
         val effectiveFontSize = computeEffectiveKeyFontSize(label, fontSize, isArabic, weight)
 
-        if (hint == null) {
-            return TextView(this).apply {
-                text = label
-                gravity = Gravity.CENTER
-                setTextColor(textColor())
-                setTypeface(getKeyTypeface())
-                textSize = effectiveFontSize
-                includeFontPadding = if (isArabic && label !in wideArabicLetters) true else false
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
-                background = resting
-                if (isArabic) {
-                    val isBaseline = label in baselineArabicLetters
-                    val raiseDp = if (isBaseline) {
-                        if (prefs.getString("key_font_size", "normal") == "extra_large") 0.5f else 0f
-                    } else if (label in wideArabicLetters) {
-                        when (prefs.getString("key_font_size", "normal")) {
-                            "extra_large" -> 1.5f
-                            "large" -> 1.2f
-                            else -> 0.8f
-                        }
-                    } else {
-                        when (prefs.getString("key_font_size", "normal")) {
-                            "extra_large" -> 2.5f
-                            "large" -> 1.5f
-                            else -> 1f
-                        }
-                    }
-                    translationY = -dpF(raiseDp)
-                }
-                val relCallback: ((Float, Float) -> Unit)? = if (gridX != null && gridY != null && onTapWithTouchPoint != null) {
-                    { relX, relY ->
-                        val ch = label.firstOrNull()?.lowercaseChar() ?: ' '
-                        onTapWithTouchPoint(SpatialDecoder.TouchPoint(ch, gridX + relX, gridY + relY))
-                    }
-                } else null
-                applyKeyTouchBehavior(
-                    this,
-                    pressHighlightColor(),
-                    resting,
-                    KEY_RADIUS_DP,
-                    popupLabel = label,
-                    popupHint = null,
-                    variations = variations,
-                    defaultSelected = defaultSelected,
-                    twoRowSplit = twoRowSplit,
-                    onLongClick = onLongClick,
-                    onTapWithRelativeOffset = relCallback
-                ) { onClick() }
-            }
-        }
-
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
@@ -3826,13 +3807,15 @@ class CustomKeyboardService : InputMethodService() {
             setTextColor(textColor())
             setTypeface(getKeyTypeface())
             textSize = effectiveFontSize
-            includeFontPadding = if (isArabic && label !in wideArabicLetters) true else false
+            includeFontPadding = isArabic
+            setPadding(dp(2), 0, dp(2), 0)
             layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
             )
             // Baseline letters (\u0637, \u0643, \u0641, \u062b, \u0627, \u0629, \u0638, \u062f, etc.) have no descenders; keep them centered without colliding into hints.
-            // Descender letters (\u0636, \u0635, \u064a, \u0631, \u0632, \u0648, \u0649, \u0634, \u0633, \u0642, etc.) have low tails; apply a gentle lift to stay inside key borders.
+            // Descender letters (\u0636, \u0635, \u064a, \u0631, \u0632, \u0648, \u0649, \u0634, \u0633, \u0642, \u062c, \u062d, \u062e, \u0639, \u063a, \u0645, \u0646, \u0644, etc.) keep optical balance.
             val raiseDp = if (isArabic) {
                 if (label in baselineArabicLetters) {
                     if (prefs.getString("key_font_size", "normal") == "extra_large") 0.5f else 0f
@@ -3844,47 +3827,53 @@ class CustomKeyboardService : InputMethodService() {
                     }
                 } else {
                     when (prefs.getString("key_font_size", "normal")) {
-                        "extra_large" -> 2.5f
-                        "large" -> 1.5f
+                        "extra_large" -> 2.0f
+                        "large" -> 1.4f
                         else -> 1f
                     }
                 }
-            } else {
+            } else if (hint != null) {
                 when (prefs.getString("key_font_size", "normal")) {
                     "extra_large" -> 2f
                     "large" -> 1.2f
                     else -> 0.8f
                 }
+            } else {
+                0f
             }
-            translationY = -dpF(raiseDp)
+            if (raiseDp != 0f) {
+                translationY = -dpF(raiseDp)
+            }
         }
         container.addView(tvMain)
 
-        val tvHint = TextView(this).apply {
-            text = hint
-            setTextColor(textColor())
-            alpha = 0.55f
-            textSize = getHintFontSize(isArabic)
-            setTypeface(Typeface.DEFAULT)
-            includeFontPadding = false
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.RIGHT
-            ).apply {
-                topMargin = dp(if (isArabic) 3 else 2)
-                rightMargin = dp(if (isArabic) 3 else 3)
+        if (hint != null && showKeyHints()) {
+            val tvHint = TextView(this).apply {
+                text = hint
+                setTextColor(textColor())
+                alpha = 0.55f
+                textSize = getHintFontSize(isArabic)
+                setTypeface(Typeface.DEFAULT)
+                includeFontPadding = false
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.RIGHT
+                ).apply {
+                    topMargin = dp(KEY_INSET_V_DP + if (isArabic) 2 else 1)
+                    rightMargin = dp(getKeyInsetHDp() + 3)
+                }
+                // Underscore "_" is drawn at the bottom baseline of its font box; raise it into the top-right corner
+                if (hint == "_") {
+                    translationY = -dpF(5f)
+                }
             }
-            // Underscore "_" is drawn at the bottom baseline of its font box; raise it into the top-right corner
-            if (hint == "_") {
-                translationY = -dpF(6f)
-            }
+            container.addView(tvHint)
         }
-        container.addView(tvHint)
 
-        val effectiveLongClick = onLongClick ?: {
-            commitSymbol(hint)
-        }
+        val effectiveLongClick: (() -> Unit)? = onLongClick ?: if (hint != null) {
+            { commitSymbol(hint) }
+        } else null
 
         val relCallback: ((Float, Float) -> Unit)? = if (gridX != null && gridY != null && onTapWithTouchPoint != null) {
             { relX, relY ->
@@ -4084,6 +4073,7 @@ class CustomKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
         }
+        val showHints = showKeyHints()
         val tvPeriod = TextView(this).apply {
             text = "."
             gravity = Gravity.CENTER
@@ -4094,26 +4084,28 @@ class CustomKeyboardService : InputMethodService() {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             ).apply {
-                topMargin = dp(2)
+                if (showHints) topMargin = dp(2)
             }
         }
         container.addView(tvPeriod)
 
-        val tvTashkeel = TextView(this).apply {
-            text = "\u25cc\u064b"
-            gravity = Gravity.CENTER_HORIZONTAL
-            setTextColor(textColor())
-            alpha = 0.65f
-            textSize = 10f
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            ).apply {
-                topMargin = dp(3)
+        if (showHints) {
+            val tvTashkeel = TextView(this).apply {
+                text = "\u25cc\u064b"
+                gravity = Gravity.CENTER_HORIZONTAL
+                setTextColor(textColor())
+                alpha = 0.65f
+                textSize = 10f
+                layoutParams = FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.CENTER_HORIZONTAL
+                ).apply {
+                    topMargin = dp(KEY_INSET_V_DP + 2)
+                }
             }
+            container.addView(tvTashkeel)
         }
-        container.addView(tvTashkeel)
 
         val dotVariations = listOf("\u064e", "\u064f", "\u0650", "\u064b", "\u064c", "\u064d", "\u0651", "\u0652", "\u0640", ".")
         val dotTwoRow = Pair(listOf("\u064e", "\u064f", "\u0650", "\u064b", "\u064c"), listOf("\u064d", "\u0651", "\u0652", "\u0640", "."))
@@ -4801,8 +4793,8 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     /** Builds a key's visual box as an inset drawable: the View itself stays the full,
-     *  edge-to-edge cell (so the touch target has zero dead space), while only the painted
-     *  box is shrunk inward to create the visible gap between keys. */
+     *  edge-to-edge cell (with zero internal padding so large letters never crop against an
+     *  inner border), while only the painted box is shrunk inward for the gap between keys. */
     private fun keyBackground(
         color: Int,
         radiusDp: Int = KEY_RADIUS_DP,
@@ -4815,7 +4807,18 @@ class CustomKeyboardService : InputMethodService() {
         } else {
             null
         }
-        return InsetDrawable(roundedDrawable(color, radiusDp, stroke), dp(insetHDp), dp(insetVDp), dp(insetHDp), dp(insetVDp))
+        return object : InsetDrawable(
+            roundedDrawable(color, radiusDp, stroke),
+            dp(insetHDp),
+            dp(insetVDp),
+            dp(insetHDp),
+            dp(insetVDp)
+        ) {
+            override fun getPadding(padding: android.graphics.Rect): Boolean {
+                padding.set(0, 0, 0, 0)
+                return false
+            }
+        }
     }
 
     private fun applyKeyTouchBehavior(

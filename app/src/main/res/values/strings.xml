@@ -28,6 +28,10 @@
     <string name="show_number_row_desc">Show digits 1–0 above the letter keys (turn off for compact 4-row Pixel layout)</string>
     <string name="show_key_borders_label">Keycap Borders</string>
     <string name="show_key_borders_desc">Display elevated key tiles (turn off for sleek borderless minimal keys)</string>
+    <string name="show_key_hints_label">Show Hint Characters on Keys</string>
+    <string name="show_key_hints_desc">Show secondary symbols inside each key corner (long-press still opens all variants and symbols when hidden)</string>
+    <string name="key_hints_shown">Key characters: Shown</string>
+    <string name="key_hints_hidden">Key characters: Hidden (hold keys for variants)</string>
     <string name="keyboard_size_title">Keyboard Height &amp; Key Sizing</string>
     <string name="keyboard_height_label">Keyboard Height</string>
     <string name="height_compact">Compact (85%)</string>
