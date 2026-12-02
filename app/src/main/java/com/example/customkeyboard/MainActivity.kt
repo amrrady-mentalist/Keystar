@@ -44,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var covertManager: CovertManager
     private var versionTapCount = 0
     private var lastVersionTapTime = 0L
+    private var isUpdatingThemeUi = false
 
     private val requestAudioPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -58,14 +59,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         prefs = getSharedPreferences("keyboard_prefs", Context.MODE_PRIVATE)
-        // Fix 2 (theme): users who never picked a theme keep the dark
-        // keyboard they had before v2 — see ensureStoredTheme().
-        KeyboardThemeManager.ensureStoredTheme(prefs)
-        val savedTheme = prefs.getString("theme_override", "premium")
+        val savedTheme = prefs.getString("theme_override", "dark")
         val targetMode = when (savedTheme) {
             "light" -> AppCompatDelegate.MODE_NIGHT_NO
             "pitch_black", "liquid_glass" -> AppCompatDelegate.MODE_NIGHT_YES
-            "system", "material_you", "pixel_expressive", "custom", "premium" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            "system", "material_you", "pixel_expressive" -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
             else -> AppCompatDelegate.MODE_NIGHT_YES
         }
         if (delegate.localNightMode != targetMode) {
@@ -88,12 +86,12 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         TriggerManager.syncTriggersState(this)
         updateMicPermissionUi()
-        updateThemeSummary()
     }
 
     private fun setupPublicUi() {
         val btnEnable = findViewById<Button>(R.id.btnEnable)
         val btnSwitch = findViewById<Button>(R.id.btnSwitch)
+        val themeGroup = findViewById<RadioGroup>(R.id.themeRadioGroup)
         val editSandbox = findViewById<EditText>(R.id.editSandbox)
         val btnClearSandbox = findViewById<Button>(R.id.btnClearSandbox)
 
@@ -106,12 +104,178 @@ class MainActivity : AppCompatActivity() {
             imm.showInputMethodPicker()
         }
 
-        findViewById<Button>(R.id.btnOpenTheme).setOnClickListener {
-            startActivity(Intent(this, ThemeActivity::class.java))
+        isUpdatingThemeUi = true
+        val targetRadioId = when (prefs.getString("theme_override", "dark")) {
+            "light" -> R.id.radioThemeLight
+            "material_you" -> R.id.radioThemeMaterialYou
+            "pixel_expressive" -> R.id.radioThemePixelExpressive
+            "pitch_black" -> R.id.radioThemePitchBlack
+            "liquid_glass" -> R.id.radioThemeLiquidGlass
+            "system" -> R.id.radioThemeSystem
+            else -> R.id.radioThemeDark
         }
-        updateThemeSummary()
+        themeGroup.check(targetRadioId)
+        isUpdatingThemeUi = false
+
+        themeGroup.setOnCheckedChangeListener { _, checkedId ->
+            if (isUpdatingThemeUi) return@setOnCheckedChangeListener
+            val (value, mode) = when (checkedId) {
+                R.id.radioThemeLight -> "light" to AppCompatDelegate.MODE_NIGHT_NO
+                R.id.radioThemeDark -> "dark" to AppCompatDelegate.MODE_NIGHT_YES
+                R.id.radioThemeMaterialYou -> "material_you" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                R.id.radioThemePixelExpressive -> "pixel_expressive" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                R.id.radioThemePitchBlack -> "pitch_black" to AppCompatDelegate.MODE_NIGHT_YES
+                R.id.radioThemeLiquidGlass -> "liquid_glass" to AppCompatDelegate.MODE_NIGHT_YES
+                else -> "system" to AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+            }
+            val currentPref = prefs.getString("theme_override", "dark")
+            if (currentPref != value) {
+                isUpdatingThemeUi = true
+                prefs.edit().putString("theme_override", value).apply()
+                CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+                if (delegate.localNightMode != mode) {
+                    delegate.localNightMode = mode
+                }
+                Toast.makeText(this, "Appearance updated", Toast.LENGTH_SHORT).show()
+                isUpdatingThemeUi = false
+            }
+        }
+
+        val layoutStyleGroup = findViewById<RadioGroup>(R.id.layoutStyleRadioGroup)
+        when (prefs.getString("keyboard_layout_style", KeyboardThemeManager.LAYOUT_CLASSIC)) {
+            KeyboardThemeManager.LAYOUT_PIXEL_EXPRESSIVE ->
+                findViewById<RadioButton>(R.id.radioLayoutPixelExpressive)?.isChecked = true
+            else ->
+                findViewById<RadioButton>(R.id.radioLayoutClassic)?.isChecked = true
+        }
+        layoutStyleGroup?.setOnCheckedChangeListener { _, checkedId ->
+            val value = if (checkedId == R.id.radioLayoutPixelExpressive) {
+                KeyboardThemeManager.LAYOUT_PIXEL_EXPRESSIVE
+            } else {
+                KeyboardThemeManager.LAYOUT_CLASSIC
+            }
+            prefs.edit().putString("keyboard_layout_style", value).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+            Toast.makeText(this, "Keys layout updated", Toast.LENGTH_SHORT).show()
+        }
+
+        val keyShapeGroup = findViewById<RadioGroup>(R.id.keyShapeRadioGroup)
+        when (prefs.getString("key_shape", KeyboardThemeManager.SHAPE_ROUNDED)) {
+            KeyboardThemeManager.SHAPE_EXPRESSIVE_PILL ->
+                findViewById<RadioButton>(R.id.radioShapeExpressivePill)?.isChecked = true
+            KeyboardThemeManager.SHAPE_SHARP ->
+                findViewById<RadioButton>(R.id.radioShapeSharp)?.isChecked = true
+            else ->
+                findViewById<RadioButton>(R.id.radioShapeRounded)?.isChecked = true
+        }
+        keyShapeGroup?.setOnCheckedChangeListener { _, checkedId ->
+            val value = when (checkedId) {
+                R.id.radioShapeExpressivePill -> KeyboardThemeManager.SHAPE_EXPRESSIVE_PILL
+                R.id.radioShapeSharp -> KeyboardThemeManager.SHAPE_SHARP
+                else -> KeyboardThemeManager.SHAPE_ROUNDED
+            }
+            prefs.edit().putString("key_shape", value).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+            Toast.makeText(this, "Key shape updated", Toast.LENGTH_SHORT).show()
+        }
+
+        val switchShowNumberRow = findViewById<MaterialSwitch>(R.id.switchShowNumberRow)
+        switchShowNumberRow?.isChecked = prefs.getBoolean("show_number_row", true)
+        switchShowNumberRow?.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("show_number_row", isChecked).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+        }
+
+        val switchShowKeyBorders = findViewById<MaterialSwitch>(R.id.switchShowKeyBorders)
+        switchShowKeyBorders?.isChecked = prefs.getBoolean("show_key_borders", true)
+        switchShowKeyBorders?.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("show_key_borders", isChecked).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+        }
 
         updateMicPermissionUi()
+
+        val widthGroup = findViewById<RadioGroup>(R.id.widthRadioGroup)
+        when (prefs.getString("button_width", "wide")) {
+            "standard" -> findViewById<RadioButton>(R.id.radioWidthStandard).isChecked = true
+            else -> findViewById<RadioButton>(R.id.radioWidthWide).isChecked = true
+        }
+        widthGroup.setOnCheckedChangeListener { _, checkedId ->
+            val value = when (checkedId) {
+                R.id.radioWidthStandard -> "standard"
+                else -> "wide"
+            }
+            prefs.edit().putString("button_width", value).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+            Toast.makeText(this, "Button width updated", Toast.LENGTH_SHORT).show()
+        }
+
+        val heightGroup = findViewById<RadioGroup>(R.id.heightRadioGroup)
+        when (prefs.getString("keyboard_height", "normal")) {
+            "compact" -> findViewById<RadioButton>(R.id.radioHeightCompact).isChecked = true
+            "tall" -> findViewById<RadioButton>(R.id.radioHeightTall).isChecked = true
+            "extra_tall" -> findViewById<RadioButton>(R.id.radioHeightExtraTall).isChecked = true
+            else -> findViewById<RadioButton>(R.id.radioHeightNormal).isChecked = true
+        }
+        heightGroup.setOnCheckedChangeListener { _, checkedId ->
+            val value = when (checkedId) {
+                R.id.radioHeightCompact -> "compact"
+                R.id.radioHeightTall -> "tall"
+                R.id.radioHeightExtraTall -> "extra_tall"
+                else -> "normal"
+            }
+            prefs.edit().putString("keyboard_height", value).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+            Toast.makeText(this, "Keyboard height saved", Toast.LENGTH_SHORT).show()
+        }
+
+        val keySizeGroup = findViewById<RadioGroup>(R.id.keySizeRadioGroup)
+        when (prefs.getString("key_font_size", "normal")) {
+            "small" -> findViewById<RadioButton>(R.id.radioKeySmall).isChecked = true
+            "large" -> findViewById<RadioButton>(R.id.radioKeyLarge).isChecked = true
+            "extra_large" -> findViewById<RadioButton>(R.id.radioKeyExtraLarge).isChecked = true
+            else -> findViewById<RadioButton>(R.id.radioKeyNormal).isChecked = true
+        }
+        keySizeGroup.setOnCheckedChangeListener { _, checkedId ->
+            val value = when (checkedId) {
+                R.id.radioKeySmall -> "small"
+                R.id.radioKeyLarge -> "large"
+                R.id.radioKeyExtraLarge -> "extra_large"
+                else -> "normal"
+            }
+            prefs.edit().putString("key_font_size", value).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+            Toast.makeText(this, "Key size saved", Toast.LENGTH_SHORT).show()
+        }
+
+        val fontStyleGroup = findViewById<RadioGroup>(R.id.fontStyleRadioGroup)
+        when (prefs.getString("font_style", "bold")) {
+            "system" -> findViewById<RadioButton>(R.id.radioFontSystem).isChecked = true
+            "pixel_sans" -> findViewById<RadioButton>(R.id.radioFontPixelSans)?.isChecked = true
+            else -> findViewById<RadioButton>(R.id.radioFontBold).isChecked = true
+        }
+        fontStyleGroup.setOnCheckedChangeListener { _, checkedId ->
+            val value = when (checkedId) {
+                R.id.radioFontSystem -> "system"
+                R.id.radioFontPixelSans -> "pixel_sans"
+                else -> "bold"
+            }
+            prefs.edit().putString("font_style", value).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+            val msg = when (value) {
+                "system" -> getString(R.string.font_switched_system)
+                "pixel_sans" -> getString(R.string.font_switched_pixel_sans)
+                else -> getString(R.string.font_switched_bold)
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+
+        val switchKeyPopup = findViewById<com.google.android.material.materialswitch.MaterialSwitch>(R.id.switchKeyPopupPreview)
+        switchKeyPopup?.isChecked = prefs.getBoolean("key_popup_preview", true)
+        switchKeyPopup?.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean("key_popup_preview", isChecked).apply()
+            CustomKeyboardService.activeInstance?.refreshKeyboardSettings()
+        }
 
         val voiceTimeoutGroup = findViewById<RadioGroup>(R.id.voiceTimeoutRadioGroup)
         when (prefs.getInt("voice_typing_timeout_sec", 180)) {
@@ -152,25 +316,6 @@ class MainActivity : AppCompatActivity() {
             }
             override fun afterTextChanged(s: Editable?) {}
         })
-    }
-
-    private fun updateThemeSummary() {
-        val tvSummary = findViewById<TextView>(R.id.tvThemeSummary) ?: return
-        val theme = prefs.getString("theme_override", "premium") ?: "premium"
-        tvSummary.text = when (theme) {
-            "premium" -> "Premium"
-            "light" -> "Light"
-            "material_you" -> "Material You"
-            "pixel_expressive" -> "Pixel Expressive"
-            "pitch_black" -> "Pitch Black"
-            "liquid_glass" -> "Liquid Glass"
-            "system" -> "System Default"
-            "custom" -> {
-                val colour = prefs.getInt("custom_theme_color", 0xFF0B57D0.toInt())
-                "Custom Colour " + String.format("#%06X", 0xFFFFFF and colour)
-            }
-            else -> "Dark"
-        }
     }
 
     private fun setupPersonalDictionaryUi() {

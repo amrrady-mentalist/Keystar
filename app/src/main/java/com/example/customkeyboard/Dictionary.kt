@@ -24,25 +24,6 @@ object Dictionary {
 
     private const val TAG = "Dictionary"
 
-    // Area 4 — suggestion-engine tuning (2026-12-01). Each constant is the
-    // single rollback point for its change; see ENGINE_NOTES.md.
-    // SINGLE_LETTER_PREFIX_LIMIT: how many frequency-ordered candidates a
-    // 1-letter prefix takes from enFrequentEntries / arFrequentEntries
-    // (getContextualSuggestions §B). The alphabetical scan caps at 3500,
-    // so "s" (17,550 words) could never reach "so" (9,160th) / "should"
-    // (6,014th) / "see" (3,515th). 40 gives the joint scorer room while
-    // keeping the candidate pool small (pool is 64).
-    private const val SINGLE_LETTER_PREFIX_LIMIT = 40
-    // SymSpell delete-index budget. English raised 25,000 -> 45,000 so
-    // ranks 25,001-45,000 can be typo corrections, not just prefix
-    // completions. Arabic kept at 15,000 (dict is ~1,700 words).
-    // MEDIUM RISK: delete-index memory + load time grow with this number;
-    // measure the load log on-device and roll back to 25000 if slow.
-    private const val EN_SYMSPELL_MAX_INDEXED_WORDS = 45000
-    private const val AR_SYMSPELL_MAX_INDEXED_WORDS = 15000
-    // Learning weights live in UserHabitsManager (SUGGESTION_TAP_WEIGHT = 3,
-    // TYPED_WORD_WEIGHT = 1); recordUsedWord passes them through.
-
     data class SuggestionItem(
         val text: String,
         val isEmoji: Boolean,
@@ -429,10 +410,6 @@ object Dictionary {
         SelfDictionaryManager.init(appContext)
 
         executor.execute {
-            // Area 4: load-time measurement. Watch logcat for these lines on
-            // device; if English load + SymSpell build exceeds ~1 s on a
-            // low-end phone, roll EN_SYMSPELL_MAX_INDEXED_WORDS back to 25000.
-            val loadStartNs = System.nanoTime()
             try {
                 // 1. Load English dictionary
                 val enList = mutableListOf<String>()
@@ -478,8 +455,7 @@ object Dictionary {
                 val tempEnWords = Array(tempEnEntries.size) { tempEnEntries[it].word }
                 val tempEnRanks = IntArray(tempEnEntries.size) { tempEnEntries[it].rank }
                 val tempEnArray = tempEnEntries.toTypedArray()
-                val tempEnSymSpell = SymSpellIndex(tempEnKeys, tempEnWords, tempEnRanks, maxIndexedWords = EN_SYMSPELL_MAX_INDEXED_WORDS)
-                Log.d(TAG, "Dictionary load: English ${tempEnEntries.size} words + SymSpell (indexed $EN_SYMSPELL_MAX_INDEXED_WORDS) in ${(System.nanoTime() - loadStartNs) / 1_000_000}ms")
+                val tempEnSymSpell = SymSpellIndex(tempEnKeys, tempEnWords, tempEnRanks, maxIndexedWords = 25000)
 
                 // 2. Load Arabic dictionary
                 val arList = mutableListOf<String>()
@@ -526,8 +502,7 @@ object Dictionary {
                 val tempArWords = Array(tempArEntries.size) { tempArEntries[it].word }
                 val tempArRanks = IntArray(tempArEntries.size) { tempArEntries[it].rank }
                 val tempArArray = tempArEntries.toTypedArray()
-                val tempArSymSpell = SymSpellIndex(tempArKeys, tempArWords, tempArRanks, maxIndexedWords = AR_SYMSPELL_MAX_INDEXED_WORDS)
-                Log.d(TAG, "Dictionary load: Arabic ${tempArEntries.size} words + SymSpell (indexed $AR_SYMSPELL_MAX_INDEXED_WORDS) in ${(System.nanoTime() - loadStartNs) / 1_000_000}ms")
+                val tempArSymSpell = SymSpellIndex(tempArKeys, tempArWords, tempArRanks, maxIndexedWords = 15000)
 
                 // 3. Load Word-to-Emoji offline map
                 val tempEmojiMap = mutableMapOf<String, List<String>>()
@@ -618,7 +593,7 @@ object Dictionary {
 
                 isLoaded = true
                 isLoading = false
-                Log.d(TAG, "Dictionary loaded: ${enEntries.size} English, ${arEntries.size} Arabic, ${emojiMap.size} emojis, ${nextWordsMap.size} bigrams in ${(System.nanoTime() - loadStartNs) / 1_000_000}ms total.")
+                Log.d(TAG, "Dictionary loaded: ${enEntries.size} English, ${arEntries.size} Arabic, ${emojiMap.size} emojis, ${nextWordsMap.size} bigrams.")
             } catch (e: Exception) {
                 Log.e(TAG, "Failed loading dictionary assets", e)
                 isLoading = false
@@ -833,14 +808,12 @@ object Dictionary {
             val direct = arabicMorphologyMap[norm] ?: arabicMorphologyMap[clean]
             if (direct != null) {
                 results.addAll(direct)
+            } else {
+                results.add("\u064a$clean")
+                results.add("${clean}\u062a")
+                results.add("\u0633${clean}")
+                results.add("\u0627\u0644$clean")
             }
-            // Area 4: the blind يـ / ـت / سـ / الـ fallback prefixes are
-            // DELETED. Inflected forms now live explicitly in dict_ar.txt
-            // (يكتب / تكتب / نكتب / كتبت / كتبوا / الكتاب / كتابة); the
-            // fallback almost never fired anyway, because its output had
-            // to be in the dictionary to survive, and when it did fire it
-            // could invent forms. The 25-entry arabicMorphologyMap above
-            // is kept unchanged.
         } else {
             val irregular = irregularEnglishForms[clean]
             if (irregular != null) {
@@ -952,7 +925,7 @@ object Dictionary {
         "\u062c\u0632\u0627\u0643 \u0627\u0644\u0644\u0647" to listOf("\u062e\u064a\u0631\u0627", "\u0643\u0644", "\u0623\u0644\u0641"),
         "\u0634\u0643\u0631\u0627 \u062c\u0632\u064a\u0644\u0627" to listOf("\u0644\u0643", "\u064a\u0627", "\u0639\u0644\u0649", "\u0623\u062e\u064a"),
         "\u0645\u0646 \u0641\u0636\u0644\u0643" to listOf("\u0645\u0645\u0643\u0646", "\u0639\u0627\u064a\u0632", "\u0644\u0648", "\u0623\u062d\u062a\u0627\u062c"),
-        "\u0639\u0627\u0645\u0644 \u0627\u064a\u0647" to listOf("\u064a\u0627", "\u0627\u0644\u0646\u0647\u0627\u0631\u062f\u0629", "\u0641\u064a", "\u0623\u062e\u0628\u0627\u0631\u0643", "\u062f\u0644\u0648\u0642\u062a\u064a"),
+        "\u0639\u0627\u0645\u0644 \u0627\u064a\u0647" to listOf("\u064a\u0627", "\u0627\u0644\u0646\u0647\u0627\u0631\u062f\u0629", "\u0641\u064a", "\u0623\u062e\u0628\u0627\u0631\u0643"),
         "\u0623\u0644\u0641 \u0645\u0628\u0631\u0648\u0643" to listOf("\u064a\u0627", "\u062d\u0628\u064a\u0628\u064a", "\u0639\u0644\u064a\u0643"),
         "\u0648\u062d\u0634\u062a\u0646\u064a \u062c\u062f\u0627" to listOf("\u064a\u0627", "\u0648\u0627\u0644\u0644\u0647"),
         "\u0628\u062d\u0628\u0643 \u062c\u062f\u0627" to listOf("\u064a\u0627", "\u0648\u0631\u0628\u0646\u0627"),
@@ -1011,75 +984,29 @@ object Dictionary {
         "\u0627\u0644\u0633\u0644\u0627\u0645" to listOf("\u0639\u0644\u064a\u0643\u0645", "\u0648\u0631\u062d\u0645\u0629", "\u0648\u0627\u0644\u0623\u0645\u0627\u0646"),
         "\u0635\u0628\u0627\u062d" to listOf("\u0627\u0644\u062e\u064a\u0631", "\u0627\u0644\u0648\u0631\u062f", "\u0627\u0644\u0646\u0648\u0631", "\u0627\u0644\u0641\u0644", "\u0627\u0644\u062c\u0645\u0627\u0644"),
         "\u0645\u0633\u0627\u0621" to listOf("\u0627\u0644\u062e\u064a\u0631", "\u0627\u0644\u0646\u0648\u0631", "\u0627\u0644\u0648\u0631\u062f", "\u0627\u0644\u0641\u0644", "\u0627\u0644\u062c\u0645\u0627\u0644"),
-        "\u0634\u0643\u0631\u0627" to listOf("\u062c\u0632\u064a\u0644\u0627", "\u0644\u0643", "\u064a\u0627", "\u062c\u062f\u0627", "\u0643\u062a\u064a\u0631", "\u062d\u0628\u064a\u0628\u064a", "\u0639\u0644\u064a\u0643", "\u0623\u0648\u064a", "\u0644\u064a\u0643"),
-        "\u0627\u0644\u062d\u0645\u062f" to listOf("\u0644\u0644\u0647", "\u0648\u0627\u0644\u0634\u0643\u0631 \u0644\u0644\u0647", "\u062d\u0645\u062f\u0627", "\u0648\u0627\u0644\u0634\u0643\u0631", "\u062f\u0627\u0626\u0645\u0627"),
+        "\u0634\u0643\u0631\u0627" to listOf("\u062c\u0632\u064a\u0644\u0627", "\u0644\u0643", "\u064a\u0627", "\u062c\u062f\u0627", "\u0643\u062a\u064a\u0631", "\u062d\u0628\u064a\u0628\u064a"),
+        "\u0627\u0644\u062d\u0645\u062f" to listOf("\u0644\u0644\u0647", "\u0648\u0627\u0644\u0634\u0643\u0631 \u0644\u0644\u0647"),
         "\u0627\u0646" to listOf("\u0634\u0627\u0621", "\u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u0643\u0646\u062a", "\u0644\u0645", "\u0643\u0627\u0646"),
         "\u0625\u0646" to listOf("\u0634\u0627\u0621", "\u0634\u0627\u0621 \u0627\u0644\u0644\u0647", "\u0643\u0646\u062a", "\u0644\u0645", "\u0643\u0627\u0646"),
-        "\u0639\u0627\u0645\u0644" to listOf("\u0627\u064a\u0647", "\u0627\u064a", "\u062a\u0645\u0627\u0645", "\u0634\u063a\u0644", "\u062d\u0633\u0627\u0628\u0643", "\u0646\u0641\u0633\u0643"),
-        "\u0627\u0632\u064a\u0643" to listOf("\u064a\u0627", "\u0639\u0627\u0645\u0644 \u0627\u064a\u0647", "\u0627\u062e\u0628\u0627\u0631\u0643", "\u0639\u0627\u0645\u0644"),
-        "\u062a\u0645\u0627\u0645" to listOf("\u062c\u062f\u0627", "\u0627\u0644\u062d\u0645\u062f \u0644\u0644\u0647", "\u064a\u0627 \u0628\u0627\u0634\u0627", "\u0643\u062f\u0647", "\u064a\u0627", "\u0627\u0644\u062d\u0645\u062f"),
-        "\u0627\u0646\u0627" to listOf("\u062a\u0645\u0627\u0645", "\u0628\u062e\u064a\u0631", "\u0641\u064a", "\u0631\u0627\u064a\u062d", "\u0628\u062d\u0628\u0643", "\u0639\u0627\u064a\u0632", "\u0645\u0634", "\u062c\u0627\u064a", "\u0643\u0646\u062a"),
+        "\u0639\u0627\u0645\u0644" to listOf("\u0627\u064a\u0647", "\u0627\u064a", "\u062a\u0645\u0627\u0645", "\u0634\u063a\u0644"),
+        "\u0627\u0632\u064a\u0643" to listOf("\u064a\u0627", "\u0639\u0627\u0645\u0644 \u0627\u064a\u0647", "\u0627\u062e\u0628\u0627\u0631\u0643"),
+        "\u062a\u0645\u0627\u0645" to listOf("\u062c\u062f\u0627", "\u0627\u0644\u062d\u0645\u062f \u0644\u0644\u0647", "\u064a\u0627 \u0628\u0627\u0634\u0627", "\u0643\u062f\u0647"),
+        "\u0627\u0646\u0627" to listOf("\u062a\u0645\u0627\u0645", "\u0628\u062e\u064a\u0631", "\u0641\u064a", "\u0631\u0627\u064a\u062d", "\u0628\u062d\u0628\u0643", "\u0639\u0627\u064a\u0632", "\u0645\u0634"),
         "\u0627\u0646\u062a" to listOf("\u0641\u064a\u0646", "\u0639\u0627\u0645\u0644 \u0627\u064a\u0647", "\u0648\u062d\u0634\u0646\u064a", "\u0635\u062d", "\u062c\u0645\u064a\u0644"),
         "\u0647\u0648" to listOf("\u0641\u064a\u0646", "\u0643\u0627\u0646", "\u0642\u0627\u0644", "\u0631\u0627\u064a\u062d"),
         "\u0647\u064a" to listOf("\u0641\u064a\u0646", "\u0643\u0627\u0646\u062a", "\u0642\u0627\u0644\u062a", "\u0631\u0627\u064a\u062d\u0629"),
-        "\u0643\u0644" to listOf("\u0633\u0646\u0629", "\u0639\u0627\u0645", "\u064a\u0648\u0645", "\u062d\u0627\u062c\u0629", "\u0645\u0631\u0629", "\u0648\u0627\u062d\u062f", "\u0634\u064a\u0621", "\u0627\u0644\u0646\u0627\u0633"),
-        "\u0641\u064a" to listOf("\u0627\u0644\u0628\u064a\u062a", "\u0627\u0644\u0634\u063a\u0644", "\u0627\u0644\u0637\u0631\u064a\u0642", "\u0645\u0635\u0631", "\u0643\u0644 \u0645\u0643\u0627\u0646", "\u0627\u0644\u0639\u0645\u0644", "\u0643\u0644", "\u0627\u0644\u0648\u0642\u062a", "\u0627\u0646\u062a\u0638\u0627\u0631\u0643", "\u0627\u0644\u0645\u062f\u0631\u0633\u0629", "\u0627\u0644\u0642\u0627\u0647\u0631\u0629"),
-        "\u0645\u0639" to listOf("\u0627\u0644\u0633\u0644\u0627\u0645\u0629", "\u0623\u0644\u0641 \u0633\u0644\u0627\u0645\u0629", "\u0628\u0639\u0636", "\u062d\u0628\u064a\u0628\u064a", "\u0627\u0644\u0648\u0642\u062a"),
+        "\u0643\u0644" to listOf("\u0633\u0646\u0629", "\u0639\u0627\u0645", "\u064a\u0648\u0645", "\u062d\u0627\u062c\u0629", "\u0645\u0631\u0629", "\u0648\u0627\u062d\u062f"),
+        "\u0641\u064a" to listOf("\u0627\u0644\u0628\u064a\u062a", "\u0627\u0644\u0634\u063a\u0644", "\u0627\u0644\u0637\u0631\u064a\u0642", "\u0645\u0635\u0631", "\u0643\u0644 \u0645\u0643\u0627\u0646"),
+        "\u0645\u0639" to listOf("\u0627\u0644\u0633\u0644\u0627\u0645\u0629", "\u0623\u0644\u0641 \u0633\u0644\u0627\u0645\u0629", "\u0628\u0639\u0636", "\u062d\u0628\u064a\u0628\u064a"),
         "\u0645\u0646" to listOf("\u0641\u0636\u0644\u0643", "\u063a\u064a\u0631", "\u0627\u0644\u0644\u0647", "\u0642\u0628\u0644", "\u062c\u062f\u064a\u062f"),
         "\u0628\u0627\u0631\u0643" to listOf("\u0627\u0644\u0644\u0647", "\u0641\u064a\u0643", "\u0644\u0643"),
         "\u062c\u0632\u0627\u0643" to listOf("\u0627\u0644\u0644\u0647", "\u062e\u064a\u0631\u0627"),
         "\u0645\u0639\u0644\u0634" to listOf("\u064a\u0627", "\u062d\u0628\u064a\u0628\u064a", "\u0648\u0627\u0644\u0644\u0647"),
         "\u064a\u0627" to listOf("\u0631\u0628", "\u062d\u0628\u064a\u0628\u064a", "\u0623\u062e\u064a", "\u063a\u0627\u0644\u064a", "\u0633\u0644\u0627\u0645"),
         "\u0643\u064a\u0641" to listOf("\u062d\u0627\u0644\u0643", "\u0627\u0644\u062d\u0627\u0644", "\u0623\u0645\u0648\u0631\u0643"),
-        "\u0645\u0627\u0634\u064a" to listOf("\u062a\u0645\u0627\u0645", "\u064a\u0627", "\u062d\u0628\u064a\u0628\u064a", "\u062e\u0644\u0627\u0635"),
+        "\u0645\u0627\u0634\u064a" to listOf("\u062a\u0645\u0627\u0645", "\u064a\u0627", "\u062d\u0628\u064a\u0628\u064a"),
         "\u062a\u0633\u0628\u062d" to listOf("\u0639\u0644\u0649", "\u0628\u062e\u064a\u0631"),
-        "\u062a\u0635\u0628\u062d" to listOf("\u0639\u0644\u0649", "\u0628\u062e\u064a\u0631", "\u0639\u0644\u0649 \u062e\u064a\u0631"),
-
-        // Area 4 (2026-12-01): everyday Arabic bigrams from
-        // ARABIC_EXPANSION_DRAFT.md §3 (39 new keys) + the same set in
-        // next_words.json. Written in literal Arabic (file is UTF-8);
-        // the older entries above use \u escapes for the same words.
-        // Draft key "أنا" is NOT added separately: lookups normalise
-        // أنا -> انا, so it is covered by the extended "انا" entry above.
-        "أنا عايز" to listOf("أروح", "أكل", "أشرب", "أنام"),
-        "وحشتني" to listOf("جدا"),
-        "بحبك" to listOf("جدا", "أوي"),
-        "لو سمحت" to listOf("ممكن", "عايز"),
-        "ممكن" to listOf("أروح", "أكل", "أشرب", "أسأل"),
-        "عايز" to listOf("أروح", "أكل", "أشرب", "أنام", "أتكلم"),
-        "أنا رايح" to listOf("البيت", "الشغل", "المدرسة", "السوق"),
-        "أنا في" to listOf("البيت", "الشغل", "المدرسة", "الطريق"),
-        "على" to listOf("خير", "فكرة", "كل", "حساب", "طول", "الموعد", "العموم"),
-        "بعد" to listOf("كده", "شوية", "الظهر", "المغرب"),
-        "قبل" to listOf("كده", "ما", "الظهر"),
-        "دلوقتي" to listOf("حالا", "مش", "فاضي"),
-        "النهارده" to listOf("الصبح", "بالليل", "الجو"),
-        "بكره" to listOf("الصبح", "إن شاء الله"),
-        "امتى" to listOf("هتيجي", "هنروح", "هنبدأ"),
-        "ليه" to listOf("كده", "مش", "انت"),
-        "كده" to listOf("كويس", "تمام", "أحسن"),
-        "يعني" to listOf("ايه", "كده", "مش"),
-        "عشان" to listOf("كده", "خاطرك"),
-        "كتير" to listOf("أوي", "جدا", "قوي"),
-        "جدا" to listOf("حلو", "جميل", "كويس"),
-        "حلو" to listOf("أوي", "جدا", "قوي"),
-        "جميل" to listOf("أوي", "جدا"),
-        "يلا" to listOf("بينا", "نروح", "نبدأ"),
-        "خلاص" to listOf("كده", "يا", "تمام"),
-        "بس" to listOf("كده", "شوية"),
-        "فين" to listOf("البيت", "الشغل", "المدرسة"),
-        "منين" to listOf("انت", "جاي", "دي"),
-        "ايه" to listOf("ده", "دي", "الأخبار", "رأيك"),
-        "ازاي" to listOf("حالك", "كده", "عملت"),
-        "إلى" to listOf("اللقاء", "البيت", "الشغل"),
-        "الله" to listOf("يخليك", "يبارك", "أكبر", "أعلم"),
-        "يا رب" to listOf("يكون", "يسهل", "يوفقك"),
-        "إن شاء" to listOf("الله"),
-        "ما شاء" to listOf("الله"),
-        "لا إله" to listOf("إلا الله"),
-        "رمضان" to listOf("كريم", "مبارك"),
-        "عيد" to listOf("سعيد", "مبارك", "الفطر", "الأضحى"),
-        "ألف" to listOf("مبروك", "شكر"),
+        "\u062a\u0635\u0628\u062d" to listOf("\u0639\u0644\u0649", "\u0628\u062e\u064a\u0631")
     )
 
     /**
@@ -1516,51 +1443,25 @@ object Dictionary {
             }
 
             // B. Dictionary prefix search (binary search start)
-            // Area 4 fix #1 — single-letter prefixes NEVER scan the
-            // alphabetical array: maxScan = 3500 truncates "s" (17,550
-            // s-words), so "so" (9,160th), "should" (6,014th) and "see"
-            // (3,515th) could never appear. Instead serve the top
-            // SINGLE_LETTER_PREFIX_LIMIT by rank from the frequency-ordered
-            // list (enFrequentEntries / arFrequentEntries: first 10,000 /
-            // 5,000 entries by file order, built in init() and previously
-            // never read — dead code until now). Same shape for 1-letter
-            // Arabic prefixes now that the Arabic dict has grown (1700
-            // words; arFrequentEntries covers all of it). The joint
-            // scorer below still ranks these candidates against learned
-            // words / built-ins / context, so only the best surface.
             var bestPrefixRank = Int.MAX_VALUE
             if (isLoaded) {
-                if (query.length == 1) {
-                    val frequent = if (isArabic) arFrequentEntries else enFrequentEntries
-                    var taken = 0
-                    for (entry in frequent) {
-                        if (taken >= SINGLE_LETTER_PREFIX_LIMIT) break
-                        if (!entry.key.startsWith(query)) continue
-                        if (entry.rank < bestPrefixRank) bestPrefixRank = entry.rank
-                        if (isMatchingLanguage(entry.word, isArabic) && poolKeys.add(entry.key)) {
-                            candidatePool.add(ScoredCandidate(entry.word, entry.key, entry.rank, isPrefix = true, editDist = 0f))
-                            taken++
-                        }
-                    }
-                } else {
-                    val keys = if (isArabic) arKeys else enKeys
-                    val entries = if (isArabic) arEntries else enEntries
-                    val startIdx = binarySearchStart(keys, query)
-                    val maxScan = 3500
-                    var scanned = 0
-                    var idx = startIdx
+                val keys = if (isArabic) arKeys else enKeys
+                val entries = if (isArabic) arEntries else enEntries
+                val startIdx = binarySearchStart(keys, query)
+                val maxScan = 3500
+                var scanned = 0
+                var idx = startIdx
 
-                    while (idx < keys.size && scanned < maxScan) {
-                        val k = keys[idx]
-                        if (!k.startsWith(query)) break
-                        val entry = entries[idx]
-                        if (entry.rank < bestPrefixRank) bestPrefixRank = entry.rank
-                        if (isMatchingLanguage(entry.word, isArabic) && poolKeys.add(entry.key)) {
-                            candidatePool.add(ScoredCandidate(entry.word, entry.key, entry.rank, isPrefix = true, editDist = 0f))
-                        }
-                        idx++
-                        scanned++
+                while (idx < keys.size && scanned < maxScan) {
+                    val k = keys[idx]
+                    if (!k.startsWith(query)) break
+                    val entry = entries[idx]
+                    if (entry.rank < bestPrefixRank) bestPrefixRank = entry.rank
+                    if (isMatchingLanguage(entry.word, isArabic) && poolKeys.add(entry.key)) {
+                        candidatePool.add(ScoredCandidate(entry.word, entry.key, entry.rank, isPrefix = true, editDist = 0f))
                     }
+                    idx++
+                    scanned++
                 }
             }
 
@@ -1794,15 +1695,8 @@ object Dictionary {
 
     /**
      * Records a word (or multi-word phrase from missed-space splitting) typed or chosen by the user.
-     * Area 4: [fromSuggestionTap] marks words the user explicitly tapped on
-     * a suggestion chip (CustomKeyboardService suggestion-chip onClick only);
-     * they are learned with UserHabitsManager.SUGGESTION_TAP_WEIGHT (3)
-     * instead of TYPED_WORD_WEIGHT (1), because a tap is a deliberate
-     * confirmation. Plain typing / space / punctuation call sites leave the
-     * default false. Single-letter words ("I", "a") are learned now too
-     * (was length >= 2).
      */
-    fun recordUsedWord(word: String, prevWord: String? = null, prevPrevWord: String? = null, fromSuggestionTap: Boolean = false) {
+    fun recordUsedWord(word: String, prevWord: String? = null, prevPrevWord: String? = null) {
         val trimmed = word.trim()
         if (trimmed.isEmpty()) return
 
@@ -1811,16 +1705,15 @@ object Dictionary {
             var p2 = prevPrevWord
             var p1 = prevWord
             for (part in parts) {
-                recordUsedWord(part, p1, p2, fromSuggestionTap)
+                recordUsedWord(part, p1, p2)
                 p2 = p1
                 p1 = part
             }
             return
         }
 
-        if (trimmed.isNotEmpty()) {
-            val weight = if (fromSuggestionTap) UserHabitsManager.SUGGESTION_TAP_WEIGHT else UserHabitsManager.TYPED_WORD_WEIGHT
-            UserHabitsManager.recordWord(trimmed, prevWord, prevPrevWord, weight)
+        if (trimmed.length >= 2) {
+            UserHabitsManager.recordWord(trimmed, prevWord, prevPrevWord)
             synchronized(recentUserWords) {
                 recentUserWords.remove(trimmed)
                 recentUserWords.add(trimmed)

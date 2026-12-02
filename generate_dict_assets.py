@@ -236,26 +236,11 @@ for r in common_roots:
             en_sorted.append(f)
             seen_en.add(f)
 
-# Area 4 guard (2026-12-01): the committed dict_en.txt.gz has 159,488 words,
-# but this script only generates ~5,929. NEVER silently shrink English.
-# If the generated list is not a real full-size dictionary (>= 100,000
-# words), the English write is SKIPPED and the existing asset is left
-# untouched; the rest of the script (Arabic, emoji, next-words) still runs.
-# To rebuild English, wire a real frequency corpus into en_freq_words
-# first. A skipped English write is the guard working, not a bug.
-MIN_EN_WORDS = 100_000
-if len(en_sorted) < MIN_EN_WORDS:
-    print(
-        f"WARNING: SKIPPING dict_en.txt.gz — generated only {len(en_sorted)} words "
-        f"(< {MIN_EN_WORDS}). The committed asset has 159,488 words; writing this "
-        f"list would silently shrink English 159k -> ~5k. Existing asset kept. "
-        f"Wire a real frequency corpus into en_freq_words to rebuild English."
-    )
-else:
-    with gzip.open("app/src/main/assets/dict_en.txt.gz", "wt", encoding="utf-8") as f:
-        for w in en_sorted:
-            f.write(w + "\n")
-    print(f"Generated dict_en.txt.gz with {len(en_sorted)} words")
+with gzip.open("app/src/main/assets/dict_en.txt.gz", "wt", encoding="utf-8") as f:
+    for w in en_sorted:
+        f.write(w + "\n")
+
+print(f"Generated dict_en.txt.gz with {len(en_sorted)} words")
 
 # ==============================================================================
 # 2. High-Frequency Arabic Corpus (Ranked strictly by authentic usage frequency)
@@ -300,33 +285,14 @@ for w in ar_freq_words:
         seen_ar.add(w)
 
 for r in ar_roots:
-    # Area 4 (2026-12-01): derivation rules that produced garbage are REMOVED:
-    #   - r + "ين" / r + "ون" -> كتبين، كتبون، درسين، درسون، لعبين، لعبون
-    #     (invented dual/plural on verb roots; 100 forms in the old output)
-    #   - "س" + r -> سكتب، سدرس، سأكل (non-standard future; the correct
-    #     form is "سي" + r, e.g. سيكتب, which is KEPT)
-    #   - "أ" + r is CHANGED, not removed: it is a real 1st-person form
-    #     (أكتب، أدرس) except on hamza-initial roots, where it doubles the
-    #     hamza into garbage (أأكل، أأجاب) — so it is kept only when the
-    #     root does not start with أ / إ / آ.
-    # Kept (real forms): يـ / تـ / نـ imperfect prefixes, ال (الكتب، الدرس),
-    # ـت / ـنا / ـوا / ـة / ـات inflections. Prefer explicit inflected
-    # forms in the wordlist (dict_ar.txt, built by build_data.py) over
-    # derivation entirely — derivation cannot conjugate Arabic verbs.
-    derivs = [r, "ي" + r, "ت" + r, "ن" + r]
-    if not r.startswith(("أ", "إ", "آ")):
-        derivs.append("أ" + r)
-    derivs += ["سي" + r, "ال" + r, r + "ت", r + "نا", r + "وا", r + "ة", r + "ات"]
+    derivs = [
+        r, "ي" + r, "ت" + r, "ن" + r, "أ" + r, "س" + r, "سي" + r, "ال" + r,
+        r + "ت", r + "نا", r + "وا", r + "ة", r + "ات", r + "ين", r + "ون"
+    ]
     for d in derivs:
         if d not in seen_ar:
             ar_sorted.append(d)
             seen_ar.add(d)
-
-# Defense in depth: never emit the known garbage forms even if a rule above
-# is re-added later.
-AR_GARBAGE_DENYLIST = {"أأكل", "أأجاب", "كتبين", "كتبون", "درسين", "لعبون"}
-ar_sorted = [w for w in ar_sorted
-             if w not in AR_GARBAGE_DENYLIST and not w.startswith("أأ")]
 
 with gzip.open("app/src/main/assets/dict_ar.txt.gz", "wt", encoding="utf-8") as f:
     for w in ar_sorted:

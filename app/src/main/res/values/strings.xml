@@ -12,7 +12,6 @@
     <string name="theme_system">System Default</string>
     <string name="theme_light">Light Theme</string>
     <string name="theme_dark">Dark Theme</string>
-    <string name="theme_premium">Premium</string>
     <string name="theme_material_you">Material You (Wallpaper Dynamic)</string>
     <string name="theme_pixel_expressive">Pixel Expressive (M3 Dynamic)</string>
     <string name="theme_pitch_black">Pitch Black (AMOLED Pure Black)</string>
@@ -45,10 +44,10 @@
     <string name="font_size_extra_large">Extra Large</string>
     <string name="font_style_label">Keyboard Font Style</string>
     <string name="font_style_bold">Default Keyboard Bold (Punchy &amp; High Contrast)</string>
-    <string name="font_style_pixel_sans">Plus Jakarta Sans (Rounded Sans)</string>
+    <string name="font_style_pixel_sans">Pixel Rounded Sans (Google Sans Style)</string>
     <string name="font_style_system">System Font (Standard Regular Weight)</string>
     <string name="font_switched_bold">Font: Default Keyboard Bold</string>
-    <string name="font_switched_pixel_sans">Font: Plus Jakarta Sans</string>
+    <string name="font_switched_pixel_sans">Font: Pixel Rounded Sans</string>
     <string name="font_switched_system">Font: System Font</string>
     <string name="sandbox_title">Test &amp; Preview Field</string>
     <string name="sandbox_hint">Tap here to test typing, clipboard, and emojis...</string>
@@ -71,18 +70,4 @@
     <string name="accessibility_service_label">Keystar Auto-Submit Service</string>
     <string name="accessibility_service_description">Enables automatic confirmation/click of the checkmark (✓) or send button in WhatsApp, Telegram, and other apps when a covert trigger executes.</string>
     <string name="grant_mic_permission">Allow Microphone Access</string>
-    <string name="theme_page_title">Theme</string>
-    <string name="theme_open_button">Open Theme</string>
-    <string name="theme_colour_label">Keyboard Colour</string>
-    <string name="theme_custom_label">Custom Colour</string>
-    <string name="theme_pick_colour">Pick a colour</string>
-    <string name="theme_opacity_label">Opacity (Liquid Glass)</string>
-    <string name="theme_height_label">Keyboard Height</string>
-    <string name="theme_key_size_label">Key Text Size</string>
-    <string name="theme_font_label">Keyboard Font Style</string>
-    <string name="theme_emoji_row_label">Emojis Row</string>
-    <string name="theme_emoji_row_desc">Show a row of common emojis above the keyboard</string>
-    <string name="theme_keys_layout_label">Keys &amp; Layout</string>
-    <string name="show_spacebar_label">Show language on spacebar</string>
-    <string name="show_spacebar_label_desc">Show a tiny language name on the spacebar (off by default — blank spacebar)</string>
 </resources>
