@@ -60,7 +60,7 @@ import kotlin.math.abs
 class CustomKeyboardService : InputMethodService() {
 
     private enum class Lang { EN, AR }
-    private enum class Mode { LETTERS, NUMBERS, SYMBOLS, EMOJI, CLIPBOARD }
+    private enum class Mode { LETTERS, NUMBERS, SYMBOLS, EMOJI, CLIPBOARD, QUICK_MENU }
 
     private var currentLang = Lang.EN
     private var currentMode = Mode.LETTERS
@@ -790,6 +790,7 @@ class CustomKeyboardService : InputMethodService() {
 
         when (currentMode) {
             Mode.CLIPBOARD -> rootContainer.addView(buildClipboardPanel())
+            Mode.QUICK_MENU -> rootContainer.addView(buildQuickMenuPanel())
             Mode.EMOJI -> {
                 rootContainer.addView(buildEmojiPanel())
             }
@@ -821,7 +822,7 @@ class CustomKeyboardService : InputMethodService() {
             }
         }
 
-        if (currentMode != Mode.CLIPBOARD && currentMode != Mode.NUMBERS && currentMode != Mode.SYMBOLS) {
+        if (currentMode != Mode.CLIPBOARD && currentMode != Mode.QUICK_MENU && currentMode != Mode.NUMBERS && currentMode != Mode.SYMBOLS) {
             rootContainer.addView(buildBottomRow())
         }
     }
@@ -1002,6 +1003,23 @@ class CustomKeyboardService : InputMethodService() {
                     addView(iconButtonText("\u232b") { deleteChar() })
                 }
             }
+            currentMode == Mode.QUICK_MENU -> {
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getTopBarHeightDp()))
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(6), 0, dp(6), dp(2))
+                    addView(iconButton(R.drawable.ic_arrow_back, "Back") { switchMode(Mode.LETTERS) })
+                    addView(TextView(this@CustomKeyboardService).apply {
+                        text = "Keyboard Options"
+                        setTextColor(textColor())
+                        setTypeface(Typeface.DEFAULT_BOLD)
+                        textSize = 14f
+                        setPadding(dp(8), 0, dp(8), 0)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                }
+            }
             contextualSuggestions.isNotEmpty() || hasPendingMedia -> {
                 buildSuggestionsTopBar(contextualSuggestions)
             }
@@ -1025,14 +1043,46 @@ class CustomKeyboardService : InputMethodService() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
 
-        // 1. Full-width scrollable suggestions bar (extends behind the right-side icons)
+        // 1. Full-width scrollable suggestions bar (with left & right padding for mic and settings gear)
         val suggestionsView = buildSuggestionsScroll(items)
         root.addView(suggestionsView)
 
-        // 2. Right action group:
-        //    - Fade view: strictly to the left of the mic button, smoothly fading from transparent to solid bg
-        //    - Icons container: 100% solid, fully opaque background so NO words ever overlap under the mic
         val bg = bgColor()
+
+        // 2. Top-left corner: Mic button + smooth left-edge fade
+        val leftGroup = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.CENTER_VERTICAL or Gravity.LEFT
+            )
+        }
+        val leftIconContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(bg)
+            setPadding(dp(6), 0, dp(2), 0)
+        }
+        leftIconContainer.addView(iconButton(R.drawable.ic_mic, "Voice Typing") { triggerVoiceInput() })
+        leftGroup.addView(leftIconContainer)
+
+        val leftFadeView = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(20), ViewGroup.LayoutParams.MATCH_PARENT)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(bg, Color.TRANSPARENT)
+            )
+        }
+        leftGroup.addView(leftFadeView)
+        root.addView(leftGroup)
+
+        // 3. Top-right corner: Smooth right-edge fade + Settings gear button
         val rightGroup = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1042,17 +1092,16 @@ class CustomKeyboardService : InputMethodService() {
                 Gravity.CENTER_VERTICAL or Gravity.RIGHT
             )
         }
-
-        val fadeView = View(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(26), ViewGroup.LayoutParams.MATCH_PARENT)
+        val rightFadeView = View(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(20), ViewGroup.LayoutParams.MATCH_PARENT)
             background = GradientDrawable(
                 GradientDrawable.Orientation.LEFT_RIGHT,
                 intArrayOf(Color.TRANSPARENT, bg)
             )
         }
-        rightGroup.addView(fadeView)
+        rightGroup.addView(rightFadeView)
 
-        val iconsContainer = LinearLayout(this).apply {
+        val rightIconContainer = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             layoutParams = LinearLayout.LayoutParams(
@@ -1062,18 +1111,12 @@ class CustomKeyboardService : InputMethodService() {
             setBackgroundColor(bg)
             setPadding(dp(2), 0, dp(6), 0)
         }
-
-        iconsContainer.addView(iconButton(R.drawable.ic_mic, "Voice Typing") { triggerVoiceInput() })
-        iconsContainer.addView(iconButton(R.drawable.ic_clipboard, "Clipboard") { switchMode(Mode.CLIPBOARD) })
-        iconsContainer.addView(iconButton(R.drawable.ic_settings, "Settings") {
-            val intent = android.content.Intent(this, MainActivity::class.java).apply {
-                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
+        rightIconContainer.addView(iconButton(R.drawable.ic_settings, "Keyboard Options") {
+            switchMode(Mode.QUICK_MENU)
         })
-
-        rightGroup.addView(iconsContainer)
+        rightGroup.addView(rightIconContainer)
         root.addView(rightGroup)
+
         return root
     }
 
@@ -1499,9 +1542,9 @@ class CustomKeyboardService : InputMethodService() {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            // Start margin for the first word, and end padding (145dp) so the last suggestion
-            // can be scrolled fully clear of the mic, clipboard, and settings icons!
-            setPadding(dp(6), 0, dp(145), 0)
+            // Start and end padding (52dp each) so the first and last suggestions stay clear
+            // of the left mic button and right settings gear button!
+            setPadding(dp(52), 0, dp(52), 0)
             clipToPadding = false
         }
 
@@ -1874,6 +1917,96 @@ class CustomKeyboardService : InputMethodService() {
             layoutParams = LinearLayout.LayoutParams(size, size).apply { marginStart = dp(3) }
             applyKeyTouchBehavior(this, pressHighlightColor(), null, KEY_RADIUS_DP) { onClick() }
         }
+    }
+
+    // ---------- quick menu page (Settings + Clipboard/Effects shortcut) ----------
+
+    private fun buildQuickMenuPanel(): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(235))
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+        }
+
+        val buttonsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        fun makeQuickMenuTile(
+            iconRes: Int,
+            label: String,
+            contentDesc: String,
+            onClick: () -> Unit
+        ): View {
+            val resting = keyBackground(keyColor(), KEY_RADIUS_DP, insetHDp = 4, insetVDp = 4, showStroke = true)
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, dp(132), 1f).apply {
+                    setMargins(dp(8), 0, dp(8), 0)
+                }
+                background = resting
+                setPadding(dp(12), dp(16), dp(12), dp(16))
+
+                val iv = ImageView(this@CustomKeyboardService).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(textColor())
+                    this.contentDescription = contentDesc
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                        bottomMargin = dp(10)
+                    }
+                }
+                addView(iv)
+
+                val tv = TextView(this@CustomKeyboardService).apply {
+                    text = label
+                    setTextColor(textColor())
+                    setTypeface(getKeyTypeface())
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                }
+                addView(tv)
+
+                applyKeyTouchBehavior(this, pressHighlightColor(), resting, KEY_RADIUS_DP) {
+                    onClick()
+                }
+            }
+        }
+
+        // 1. Gear icon -> opens actual keyboard settings (MainActivity)
+        buttonsRow.addView(
+            makeQuickMenuTile(
+                iconRes = R.drawable.ic_settings,
+                label = "Settings",
+                contentDesc = "Keyboard Settings"
+            ) {
+                val intent = Intent(this@CustomKeyboardService, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+            }
+        )
+
+        // 2. Clipboard icon -> opens effects shortcut & clipboard panel on the keyboard
+        buttonsRow.addView(
+            makeQuickMenuTile(
+                iconRes = R.drawable.ic_clipboard,
+                label = "Clipboard",
+                contentDesc = "Effects & Clipboard"
+            ) {
+                switchMode(Mode.CLIPBOARD)
+            }
+        )
+
+        root.addView(buttonsRow)
+        return root
     }
 
     // ---------- clipboard panel with hidden covert effect toggles ----------
