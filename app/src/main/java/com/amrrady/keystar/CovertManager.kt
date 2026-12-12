@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 import android.content.Context
 import android.content.SharedPreferences
@@ -18,7 +18,29 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 
-class CovertManager(private val context: Context) {
+class CovertManager private constructor(private val context: Context) {
+
+    companion object {
+        @Volatile
+        private var sharedInstance: CovertManager? = null
+
+        /**
+         * The single CovertManager for the whole process.
+         *
+         * CustomKeyboardService and MainActivity each used to construct their own instance, and
+         * TriggerManager keeps a weak reference to whichever one registered last. Opening Settings
+         * therefore re-pointed the trigger dispatcher at the Activity's instance, so a trigger
+         * fired afterwards ran against a manager with empty live session state (revealIndex,
+         * hasFinalizedRevealPeriod, isRevealCompleted, consecutiveSpaceCount, hasFinalizedPeriod,
+         * lastFetchedApiValue). Settings themselves live in SharedPreferences, but the in-flight
+         * covert session has to be shared, so every caller now asks for this instance.
+         */
+        fun getInstance(context: Context): CovertManager {
+            return sharedInstance ?: synchronized(this) {
+                sharedInstance ?: CovertManager(context.applicationContext).also { sharedInstance = it }
+            }
+        }
+    }
 
     private val prefs: SharedPreferences = context.getSharedPreferences("covert_engine_prefs", Context.MODE_PRIVATE)
 

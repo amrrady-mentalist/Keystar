@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter

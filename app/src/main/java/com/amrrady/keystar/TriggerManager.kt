@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -223,7 +223,7 @@ object TriggerManager {
         if (!isDelayTriggerEnabled(context)) return
 
         val appCtx = context.applicationContext
-        val cm = covertManagerRef?.get() ?: CovertManager(appCtx)
+        val cm = covertManagerRef?.get() ?: CovertManager.getInstance(appCtx)
         val hasPayload = hasPendingPayload()
         val canTrigger = hasPayload || cm.isTextReplaceEnabled || cm.isAnyMagicEffectActive()
         if (!canTrigger) return
@@ -296,7 +296,10 @@ object TriggerManager {
                 Settings.Secure.DEFAULT_INPUT_METHOD
             ) ?: ""
             val myPackage = context.packageName
-            defaultIme.contains(myPackage)
+            // DEFAULT_INPUT_METHOD is "<package>/<component>", so compare the package part exactly.
+            // A plain substring test would also accept a different IME whose package merely
+            // contains ours as a substring.
+            defaultIme.substringBefore('/').equals(myPackage, ignoreCase = true)
         } catch (_: Exception) {
             false
         }
@@ -306,7 +309,7 @@ object TriggerManager {
      * Checks Condition 2: Is ANY magic effect that uses triggers currently active?
      */
     fun isAnyMagicEffectActive(context: Context): Boolean {
-        val cm = covertManagerRef?.get() ?: CovertManager(context)
+        val cm = covertManagerRef?.get() ?: CovertManager.getInstance(context)
         return cm.isAnyMagicEffectActive()
     }
 
@@ -510,7 +513,7 @@ object TriggerManager {
     @Synchronized
     fun fireTrigger(source: String, customContext: Context? = null): Boolean {
         val context = customContext ?: appContextRef?.get() ?: return false
-        val covertManager = covertManagerRef?.get() ?: CovertManager(context)
+        val covertManager = covertManagerRef?.get() ?: CovertManager.getInstance(context)
 
         val hasPending = pendingTextPeekPayload != null || pendingCovertWord != null ||
                 pendingMathPayload != null || pendingDeletedWord != null

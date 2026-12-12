@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 import kotlin.math.ln
 import kotlin.math.min

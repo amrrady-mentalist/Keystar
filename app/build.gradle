@@ -2,11 +2,11 @@ apply plugin: 'com.android.application'
 apply plugin: 'kotlin-android'
 
 android {
-    namespace 'com.example.customkeyboard'
+    namespace 'com.amrrady.keystar'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.example.customkeyboard"
+        applicationId "com.amrrady.keystar"
         minSdk 24
         targetSdk 34
         versionCode (System.getenv("VERSION_CODE")?.toInteger() ?: 2)

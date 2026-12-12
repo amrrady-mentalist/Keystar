@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Custom Keyboard</string>
+    <string name="app_name">Keystar</string>
     <string name="subtype_en">English</string>
     <string name="subtype_ar">Arabic</string>
     <string name="setup_title">Keyboard Settings</string>

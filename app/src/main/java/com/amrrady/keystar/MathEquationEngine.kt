@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 /**
  * Evaluates configurable arithmetic equations against numeric lines present in the text,

@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 import org.junit.Assert.*
 import org.junit.Test

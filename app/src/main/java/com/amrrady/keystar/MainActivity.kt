@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 import android.Manifest
 import android.app.Dialog
@@ -71,7 +71,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         super.onCreate(savedInstanceState)
-        covertManager = CovertManager(this)
+        covertManager = CovertManager.getInstance(this)
         TriggerManager.init(this, covertManager)
         Dictionary.init(this)
         SelfDictionaryManager.init(this)

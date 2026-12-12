@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 import android.Manifest
 import android.content.ClipData
@@ -465,7 +465,7 @@ class CustomKeyboardService : InputMethodService() {
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         clipHistory = ClipboardHistory(this)
         clipboardManager.addPrimaryClipChangedListener(systemClipListener)
-        covertManager = CovertManager(this)
+        covertManager = CovertManager.getInstance(this)
         TriggerManager.init(this, covertManager)
         TriggerManager.onCaptureLiveCursorContext = {
             val before = currentInputConnection?.getTextBeforeCursor(4000, 0)?.toString() ?: ""
@@ -481,10 +481,15 @@ class CustomKeyboardService : InputMethodService() {
                 // If enter behavior is set to auto_effect or search_only, automatically click search / confirm
                 if (cm.enterKeyBehavior == "auto_effect" || cm.enterKeyBehavior == "search_only") {
                     val editorInfo = currentInputEditorInfo
-                    val pkg = (editorInfo?.packageName ?: "").lowercase()
-                    val isCalc = pkg.contains("calculator") || pkg.contains("calc")
+                    val pkg = editorInfo?.packageName ?: ""
+                    val isCalc = isCalculatorPackage(pkg)
                     if (!isCalc) {
-                        if (CovertAccessibilityService.isAccessibilityServiceEnabled(this)) {
+                        // The accessibility clicker only acts in allowlisted messengers; anywhere
+                        // else fall through to the in-app search/confirm path as before.
+                        val canUseAccessibilityClicker =
+                            CovertAccessibilityService.isAllowedPackage(pkg) &&
+                                CovertAccessibilityService.isAccessibilityServiceEnabled(this)
+                        if (canUseAccessibilityClicker) {
                             CovertAccessibilityService.scheduleConfirmationClicks()
                         } else {
                             Handler(Looper.getMainLooper()).postDelayed({
@@ -5549,6 +5554,21 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     /**
+     * True when the focused field belongs to a calculator app, which needs different text
+     * handling (no placeholders, full-field replacement, ACTION_SET_TEXT instead of
+     * deleteSurroundingText).
+     *
+     * Matches on package segments rather than raw substrings: a bare `contains("calc")` also
+     * matches unrelated packages that happen to have those four letters inside a longer word.
+     */
+    private fun isCalculatorPackage(pkgName: String?): Boolean {
+        val pkg = pkgName?.trim()?.lowercase() ?: return false
+        if (pkg.isEmpty()) return false
+        if (pkg.contains("calculator")) return true
+        return pkg.split('.').any { it == "calc" || it.startsWith("calc2") }
+    }
+
+    /**
      * Replaces the configured placeholder (e.g. "--value--") in the active text field
      * with the remote data received from the API or pre-saved custom text.
      * If the placeholder is empty/blank, replaces ALL text in the writing area.
@@ -5564,7 +5584,7 @@ class CustomKeyboardService : InputMethodService() {
 
         val editorInfo = currentInputEditorInfo
         val pkg = (editorInfo?.packageName ?: "").lowercase()
-        val isCalculator = pkg.contains("calculator") || pkg.contains("calc")
+        val isCalculator = isCalculatorPackage(pkg)
         val isNumericField = editorInfo != null && (
             ((editorInfo.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_NUMBER) ||
             ((editorInfo.inputType and InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_PHONE) ||

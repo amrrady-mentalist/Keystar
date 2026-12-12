@@ -1,4 +1,4 @@
-package com.example.customkeyboard
+package com.amrrady.keystar
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
@@ -15,8 +15,14 @@ import android.view.accessibility.AccessibilityNodeInfo
 
 /**
  * Covert accessibility companion service:
- * Automatically finds and clicks the WhatsApp checkmark (✓) or send button
- * in WhatsApp, Telegram, Notes, and other messengers when a covert replacement or trigger fires.
+ * Automatically finds and clicks the WhatsApp checkmark (✓) or send button when a covert
+ * replacement or trigger fires.
+ *
+ * Hard boundary: every click path is gated on [ALLOWED_PACKAGES]. The keyword pass below can
+ * match any "send" / "done" / "save" / "confirm" node on screen, so without the gate a trigger
+ * fired while some other app was in the foreground could confirm a dialog nobody asked us to
+ * touch. Text replacement (ACTION_SET_TEXT) is not gated: that is the keyboard's own feature
+ * and is meant to work in any app, calculators included.
  */
 class CovertAccessibilityService : AccessibilityService() {
 
@@ -26,6 +32,30 @@ class CovertAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: CovertAccessibilityService? = null
             private set
+
+        /**
+         * The only apps where the auto-confirm clicker is allowed to act. Closed list on purpose.
+         * WhatsApp and Telegram are where the effects are performed; the rest are messengers with
+         * the same send/confirm layout. Add a package here to extend the list.
+         */
+        private val ALLOWED_PACKAGES: Set<String> = setOf(
+            "com.whatsapp",
+            "com.whatsapp.w4b",
+            "org.telegram.messenger",
+            "org.telegram.messenger.web",
+            "org.telegram.messenger.beta",
+            "org.telegram.plus",
+            "org.thunderdog.challegram",
+            "org.thoughtcrime.securesms",
+            "com.facebook.orca",
+            "com.instagram.android"
+        )
+
+        /** Whether auto-confirm may act while this package owns the foreground window. */
+        fun isAllowedPackage(pkgName: String?): Boolean {
+            val pkg = pkgName?.trim()?.lowercase() ?: return false
+            return pkg.isNotEmpty() && ALLOWED_PACKAGES.contains(pkg)
+        }
 
         private val mainHandler = Handler(Looper.getMainLooper())
         private var lastSuccessfulClickTime = 0L
@@ -164,7 +194,14 @@ class CovertAccessibilityService : AccessibilityService() {
 
     fun performAutoConfirmationClick(): Boolean {
         val root = rootInActiveWindow ?: return false
-        val pkg = root.packageName?.toString() ?: ""
+        val pkg = root.packageName?.toString()?.lowercase() ?: ""
+
+        // Hard gate: nothing below may run outside the allowlisted messengers.
+        if (!isAllowedPackage(pkg)) {
+            Log.d(TAG, "Auto-confirm skipped: foreground package '$pkg' is not allowlisted")
+            return false
+        }
+
         val isWhatsApp = pkg.contains("whatsapp")
 
         // 1. Try finding by known WhatsApp view IDs (Send / Confirm Edit checkmark button)
