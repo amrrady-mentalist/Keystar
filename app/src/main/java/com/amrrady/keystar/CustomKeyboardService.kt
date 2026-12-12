@@ -42,6 +42,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
+import android.view.inputmethod.InputConnection
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -110,6 +111,29 @@ class CustomKeyboardService : InputMethodService() {
     // Track active selection bounds
     private var currentSelStart = 0
     private var currentSelEnd = 0
+
+    // The InputConnection goes null once the IME window is dismissed or the service is torn
+    // down, even while the field still holds focus. Remember the last live one so a trigger
+    // fired with the keyboard hidden can still type into the field.
+    private var retainedInputConnection: InputConnection? = null
+
+    private fun triggerInputConnection(): InputConnection? {
+        val live = currentInputConnection
+        if (live != null) {
+            retainedInputConnection = live
+            return live
+        }
+        return retainedInputConnection
+    }
+
+    /**
+     * True while the focused field belongs to Keystar's own UI (cover sentence, API url/key,
+     * delay value, math sandbox). Covert typing and covert triggers stay out of our own
+     * settings so those fields can be filled in with this keyboard.
+     */
+    private fun isTypingInOwnApp(): Boolean {
+        return currentInputEditorInfo?.packageName == packageName
+    }
 
     // ---------- sizing & layout style helpers (customizable via Settings preferences) ----------
     private fun getKeyShape(): String {
@@ -428,9 +452,16 @@ class CustomKeyboardService : InputMethodService() {
     companion object {
         var activeInstance: CustomKeyboardService? = null
 
+        /** How many characters of a copied snippet the clipboard suggestion shows. */
+        const val CLIPBOARD_PREVIEW_CHARS = 18
+
         fun formatCopiedTextPreview(text: String): String {
             val clean = text.replace(Regex("\\s+"), " ").trim()
-            return clean.take(4) + "..."
+            return if (clean.length <= CLIPBOARD_PREVIEW_CHARS) {
+                clean
+            } else {
+                clean.take(CLIPBOARD_PREVIEW_CHARS) + "..."
+            }
         }
     }
 
@@ -468,12 +499,20 @@ class CustomKeyboardService : InputMethodService() {
         covertManager = CovertManager.getInstance(this)
         TriggerManager.init(this, covertManager)
         TriggerManager.onCaptureLiveCursorContext = {
-            val before = currentInputConnection?.getTextBeforeCursor(4000, 0)?.toString() ?: ""
-            val after = currentInputConnection?.getTextAfterCursor(1000, 0)?.toString() ?: ""
-            Pair(before, after)
+            val ic = triggerInputConnection()
+            if (ic != null) {
+                val before = ic.getTextBeforeCursor(4000, 0)?.toString() ?: ""
+                val after = ic.getTextAfterCursor(1000, 0)?.toString() ?: ""
+                Pair(before, after)
+            } else {
+                // IME session already torn down: read the focused field through accessibility.
+                Pair(CovertAccessibilityService.getActiveInputText() ?: "", "")
+            }
         }
         TriggerManager.onCaptureLiveText = {
-            currentInputConnection?.getTextBeforeCursor(4000, 0)?.toString() ?: ""
+            triggerInputConnection()?.getTextBeforeCursor(4000, 0)?.toString()
+                ?: CovertAccessibilityService.getActiveInputText()
+                ?: ""
         }
         TriggerManager.onExecuteTextReplacement = { _, cm ->
             val success = executeRemoteTextReplacement(cm)
@@ -518,6 +557,9 @@ class CustomKeyboardService : InputMethodService() {
                 contentResolver.unregisterContentObserver(it)
             } catch (e: Exception) {}
         }
+        TriggerManager.setInputFieldFocused(this, false)
+        TriggerManager.setImeWindowVisible(this, false)
+        retainedInputConnection = null
         TriggerManager.stopActiveSession(this)
         TriggerManager.onCaptureLiveCursorContext = null
         TriggerManager.onCaptureLiveText = null
@@ -540,6 +582,7 @@ class CustomKeyboardService : InputMethodService() {
     override fun onWindowShown() {
         super.onWindowShown()
         TriggerManager.startActiveSession(this)
+        TriggerManager.setImeWindowVisible(this, true)
         if (covertManager.isTextReplaceEnabled || (covertManager.isCovertActive && covertManager.covertMode == "reveal")) {
             covertManager.fetchLatestApiValue()
         }
@@ -550,7 +593,10 @@ class CustomKeyboardService : InputMethodService() {
         super.onWindowHidden()
         stopVoiceTyping(cancel = false)
         keyPopupManager?.hidePopup(immediate = true)
-        // Keep trigger session alive so triggers work even if spectator dismissed keyboard
+        // The window is gone but the field may still hold focus. Re-evaluate instead of
+        // tearing anything down: the volume observer and proximity sensor stay registered
+        // so triggers keep firing after a spectator swipes the keyboard away.
+        TriggerManager.setImeWindowVisible(this, false)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -558,12 +604,21 @@ class CustomKeyboardService : InputMethodService() {
         stopVoiceTyping(cancel = false)
         keyPopupManager?.hidePopup(immediate = true)
         clearWordBuffers()
-        // Keep trigger session alive so triggers work even if spectator dismissed keyboard
+        // The field keeps focus here, so the trigger listeners stay registered.
+    }
+
+    override fun onFinishInput() {
+        super.onFinishInput()
+        // The editor released the input session, so there is no field left to type into.
+        // The trigger gate still keeps listeners up while an effect is armed.
+        TriggerManager.setInputFieldFocused(this, false)
+        retainedInputConnection = null
     }
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
         currentActiveEditorInfo = attribute
+        TriggerManager.setInputFieldFocused(this, true)
         if (isInputViewShown) {
             refreshEnterKey(attribute)
         }
@@ -573,6 +628,7 @@ class CustomKeyboardService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         currentActiveEditorInfo = info
+        TriggerManager.setInputFieldFocused(this, true)
         if (!restarting) {
             userStartedTyping = false
             checkPrimaryClipOnInputStart()
@@ -1596,7 +1652,7 @@ class CustomKeyboardService : InputMethodService() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(10), 0)
+            setPadding(dp(12), 0, dp(14), 0)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -1633,9 +1689,13 @@ class CustomKeyboardService : InputMethodService() {
             this.text = display
             setTextColor(textColor())
             setTypeface(getKeyTypeface())
-            textSize = 13f
+            // Match the normal suggestion chips instead of the old 13sp, and give the copied
+            // snippet room to show instead of a handful of letters.
+            textSize = getSuggestionFontSize()
             isSingleLine = true
             maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            maxWidth = dp(200)
             includeFontPadding = false
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -5111,14 +5171,17 @@ class CustomKeyboardService : InputMethodService() {
         if (originalText.isEmpty()) return
         notifyUserTypingAction()
         try {
-            if (TriggerManager.isDelayTriggerEnabled(this)) {
+            // Our own settings fields type normally even while covert mode is armed.
+            val typingOwnApp = isTypingInOwnApp()
+            if (!typingOwnApp && TriggerManager.isDelayTriggerEnabled(this)) {
                 TriggerManager.scheduleDelayTrigger(this, "Key Typed")
             }
 
-            if (covertManager.isCovertActive) {
-                val textBeforeCursor = currentInputConnection?.getTextBeforeCursor(4000, 0)
+            if (!typingOwnApp && covertManager.isCovertActive) {
+                val ic = triggerInputConnection()
+                val textBeforeCursor = ic?.getTextBeforeCursor(4000, 0)
                 val output = covertManager.processCommit(originalText, isLetter, textBeforeCursor)
-                currentInputConnection?.commitText(output, 1)
+                ic?.commitText(output, 1)
 
                 if (shiftOn && !capsLock && isLetter) {
                     shiftOn = false
@@ -5219,7 +5282,7 @@ class CustomKeyboardService : InputMethodService() {
         if (!selectedText.isNullOrEmpty()) {
             val chunk = selectedText.toString()
             DeletePeekMemory.recordDeletedChunk(chunk, this, covertManager)
-            if (covertManager.isCovertActive) {
+            if (!isTypingInOwnApp() && covertManager.isCovertActive) {
                 val textBeforeCursor = ic.getTextBeforeCursor(4000, 0)
                 covertManager.handleBackspace(textBeforeCursor)
             }
@@ -5241,7 +5304,7 @@ class CustomKeyboardService : InputMethodService() {
             val charDeleted = textBefore[0]
             DeletePeekMemory.recordDeletedChar(charDeleted, this, covertManager)
         }
-        if (covertManager.isCovertActive) {
+        if (!isTypingInOwnApp() && covertManager.isCovertActive) {
             val textBeforeCursor = ic.getTextBeforeCursor(4000, 0)
             covertManager.handleBackspace(textBeforeCursor)
         }
@@ -5292,19 +5355,20 @@ class CustomKeyboardService : InputMethodService() {
         clearWordBuffers()
         val textBefore = currentInputConnection?.getTextBeforeCursor(4000, 0)?.toString() ?: ""
         val textAfter = currentInputConnection?.getTextAfterCursor(1000, 0)?.toString() ?: ""
-        if (covertManager.isMathEnabled) {
+        val typingOwnApp = isTypingInOwnApp()
+        if (!typingOwnApp && covertManager.isMathEnabled) {
             val payload = covertManager.extractMathPayload(textBefore)
             if (payload != null) {
                 TriggerManager.queueMathPayload(payload, this, covertManager)
             }
         }
-        if (covertManager.isTextPeekEnabled) {
+        if (!typingOwnApp && covertManager.isTextPeekEnabled) {
             val peekPayload = covertManager.extractTextPeekPayload(textBefore, textAfter)
             if (peekPayload != null) {
                 TriggerManager.queueTextPeek(peekPayload, this, covertManager)
             }
         }
-        if (covertManager.isCovertActive && covertManager.capturedSecretWord.isNotEmpty()) {
+        if (!typingOwnApp && covertManager.isCovertActive && covertManager.capturedSecretWord.isNotEmpty()) {
             TriggerManager.queueCovertWord(covertManager.capturedSecretWord, this, covertManager)
         }
 
@@ -5312,7 +5376,7 @@ class CustomKeyboardService : InputMethodService() {
         val info = currentInputEditorInfo
         val actionType = getEnterActionType()
 
-        if (TriggerManager.isEnterTriggerEnabled(this)) {
+        if (!typingOwnApp && TriggerManager.isEnterTriggerEnabled(this)) {
             val label = when (actionType) {
                 EnterActionType.SEARCH -> "Enter / Search Key (SEARCH)"
                 EnterActionType.SEND -> "Enter / Search Key (SEND)"
@@ -5577,10 +5641,24 @@ class CustomKeyboardService : InputMethodService() {
      * Fully compatible with Calculator apps and custom fields where deleteSurroundingText is ignored.
      */
     private fun executeRemoteTextReplacement(cm: CovertManager): Boolean {
-        val ic = currentInputConnection ?: return false
         val placeholder = cm.replacePlaceholder.trim()
         val replacement = cm.getEffectiveReplacementValue().trim()
         if (replacement.isEmpty()) return false
+
+        val ic = triggerInputConnection()
+        if (ic == null) {
+            // No IME session left (keyboard dismissed and the connection was torn down).
+            // Set the text of the focused field through the accessibility service instead,
+            // so the effect still lands.
+            val viaAccessibility = CovertAccessibilityService.isAccessibilityServiceEnabled(this) &&
+                CovertAccessibilityService.replaceActiveInputText(replacement)
+            if (viaAccessibility) {
+                lastReplacedValue = replacement
+                clearWordBuffers()
+                refreshTopBar()
+            }
+            return viaAccessibility
+        }
 
         val editorInfo = currentInputEditorInfo
         val pkg = (editorInfo?.packageName ?: "").lowercase()

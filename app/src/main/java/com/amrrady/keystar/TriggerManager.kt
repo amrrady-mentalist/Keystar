@@ -129,6 +129,12 @@ object TriggerManager {
 
     private var isSessionActive = false
 
+    // IME window visibility and editor focus, reported by CustomKeyboardService.
+    // They are separate on purpose: a spectator can dismiss the keyboard window while the
+    // field keeps focus, and triggers must keep firing in that state.
+    private var isImeWindowVisible = false
+    private var isInputFieldFocused = false
+
     fun isHapticTriggerEnabled(context: Context): Boolean {
         return getPrefs(context).getBoolean(KEY_HAPTIC_TRIGGER, true)
     }
@@ -315,14 +321,32 @@ object TriggerManager {
 
     /**
      * Determines whether hardware sensors and observers are allowed to run.
-     * Active if at least one magic effect is enabled AND the keyboard is actively in use
-     * (either active session/switched to, or selected as default keyboard).
+     * Active if at least one magic effect is enabled AND there is somewhere for a trigger to
+     * land: the IME window is up, or a text field holds focus (even with the keyboard window
+     * dismissed), or an active session/app is in front, or the keyboard is the default one.
+     * Nothing is registered while every magic effect is disarmed.
      */
     fun shouldTriggersBeActive(context: Context): Boolean {
         val hasEffect = isAnyMagicEffectActive(context)
-        val isServiceActive = isSessionActive || isKeyboardSelectedAsDefault(context)
-        return isServiceActive && hasEffect
+        val hasLiveTarget = isInputFieldFocused || isImeWindowVisible || isSessionActive ||
+            isKeyboardSelectedAsDefault(context)
+        return hasLiveTarget && hasEffect
     }
+
+    /** Called by the IME when its window is shown or hidden. Hiding does not end focus. */
+    fun setImeWindowVisible(context: Context, visible: Boolean) {
+        isImeWindowVisible = visible
+        syncTriggersState(context.applicationContext)
+    }
+
+    /** Called by the IME when an editor takes focus (true) or releases the session (false). */
+    fun setInputFieldFocused(context: Context, focused: Boolean) {
+        isInputFieldFocused = focused
+        syncTriggersState(context.applicationContext)
+    }
+
+    /** True while the listeners are registered, for status UI and tests. */
+    fun areListenersRegistered(): Boolean = isProximityRegistered || isVolumeObserverRegistered
 
     /**
      * Evaluates trigger active conditions and starts or stops sensors/observers accordingly.
@@ -370,13 +394,14 @@ object TriggerManager {
     }
 
     /**
-     * Stops triggers when the service/activity is destroyed.
+     * Called when the IME service goes away. The listeners are re-evaluated rather than torn
+     * down: with an effect still armed and the keyboard still the default one, volume and
+     * proximity triggers must survive the service being destroyed, and a running delay
+     * countdown must still fire (it dispatches on the application context).
      */
     fun stopActiveSession(context: Context) {
         isSessionActive = false
-        cancelDelayTrigger()
-        stopSensors()
-        stopVolumeObserver(context)
+        syncTriggersState(context.applicationContext)
     }
 
     fun setCovertManager(covertManager: CovertManager) {

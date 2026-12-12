@@ -809,7 +809,8 @@ class MainActivity : AppCompatActivity() {
                     tvTriggerProximityStatus.text = "Status: Keyboard not active or set as default (Triggers Idle)"
                 }
             } else {
-                tvTriggerProximityStatus.text = "Status: Triggers ARMED & ACTIVE (Keyboard Active + Magic Effect Ready)"
+                val listeners = if (TriggerManager.areListenersRegistered()) "listeners registered" else "listeners not registered yet"
+                tvTriggerProximityStatus.text = "Status: Triggers ARMED & ACTIVE ($listeners)"
             }
 
             // WhatsApp / Messenger Auto-Submit Accessibility Status

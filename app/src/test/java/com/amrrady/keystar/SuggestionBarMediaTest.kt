@@ -7,11 +7,15 @@ class SuggestionBarMediaTest {
 
     @Test
     fun testCopiedTextPreviewFormatting() {
-        assertEquals("Albe...", CustomKeyboardService.formatCopiedTextPreview("Albert Einstein"))
-        assertEquals("Hell...", CustomKeyboardService.formatCopiedTextPreview("  Hello   world  \n"))
-        assertEquals("This...", CustomKeyboardService.formatCopiedTextPreview("This is an extraordinarily long text"))
-        assertEquals("saba...", CustomKeyboardService.formatCopiedTextPreview("saba7"))
-        assertEquals("Hi...", CustomKeyboardService.formatCopiedTextPreview("Hi"))
+        // Short snippets are shown whole; only long ones are cut, at the chip's limit.
+        assertEquals(18, CustomKeyboardService.CLIPBOARD_PREVIEW_CHARS)
+        assertEquals("Albert Einstein", CustomKeyboardService.formatCopiedTextPreview("Albert Einstein"))
+        assertEquals("Hello world", CustomKeyboardService.formatCopiedTextPreview("  Hello   world  \n"))
+        assertEquals("This is an extraor...", CustomKeyboardService.formatCopiedTextPreview("This is an extraordinarily long text"))
+        assertEquals("saba7", CustomKeyboardService.formatCopiedTextPreview("saba7"))
+        assertEquals("Hi", CustomKeyboardService.formatCopiedTextPreview("Hi"))
+        assertEquals("123456789012345678", CustomKeyboardService.formatCopiedTextPreview("123456789012345678"))
+        assertEquals("123456789012345678...", CustomKeyboardService.formatCopiedTextPreview("1234567890123456789"))
     }
 
     @Test
