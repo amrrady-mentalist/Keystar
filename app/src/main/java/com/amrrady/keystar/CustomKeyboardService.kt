@@ -99,9 +99,9 @@ class CustomKeyboardService : InputMethodService() {
     private lateinit var covertManager: CovertManager
 
     // Clipboard & Screenshot suggestion state
-    private var pendingClipText: String? = null
+    /** One-shot lifetime of the copied-text chip: armed by a copy, spent by one showing. */
+    private val clipSuggestion = ClipboardSuggestionLifetime()
     private var pendingClipTime: Long = 0L
-    private var lastPastedClipText: String? = null
     private var pendingScreenshotUri: Uri? = null
     private var pendingScreenshotTime: Long = 0L
     private var lastSeenScreenshotUri: Uri? = null
@@ -330,9 +330,9 @@ class CustomKeyboardService : InputMethodService() {
                 val text = item.coerceToText(this).toString()
                 if (text.isNotBlank()) {
                     clipHistory.add(text)
-                    pendingClipText = text
+                    // A fresh copy always re-arms the chip, even in the middle of a session.
+                    clipSuggestion.onCopied(text)
                     pendingClipTime = System.currentTimeMillis()
-                    lastPastedClipText = null
                     if (!userStartedTyping) {
                         refreshTopBar()
                     }
@@ -418,13 +418,10 @@ class CustomKeyboardService : InputMethodService() {
                         pendingScreenshotUri = uri
                         pendingScreenshotTime = System.currentTimeMillis()
                     }
-                } else {
-                    val text = item.coerceToText(this)?.toString()
-                    if (!text.isNullOrBlank() && text != lastPastedClipText) {
-                        pendingClipText = text
-                        pendingClipTime = System.currentTimeMillis()
-                    }
                 }
+                // Copied text is deliberately NOT re-read into the chip here. Re-arming from
+                // the system clipboard on every keyboard show is what made the chip come back
+                // forever; its lifetime now lives in ClipboardSuggestionLifetime.
             }
         } catch (e: Exception) {
             // ignore
@@ -434,13 +431,12 @@ class CustomKeyboardService : InputMethodService() {
     private fun notifyUserTypingAction() {
         if (!userStartedTyping) {
             userStartedTyping = true
-            val hadPending = pendingClipText != null || pendingScreenshotUri != null
-            pendingClipText?.let { lastPastedClipText = it }
+            val hadPending = clipSuggestion.isOfferable || pendingScreenshotUri != null
+            clipSuggestion.onTypedKey()
             pendingScreenshotUri?.let { lastSeenScreenshotUri = it }
-            pendingClipText = null
             pendingScreenshotUri = null
             if (hadPending) {
-                refreshTopBar()
+                scheduleTopBarRefresh()
             }
         }
     }
@@ -593,6 +589,9 @@ class CustomKeyboardService : InputMethodService() {
         super.onWindowHidden()
         stopVoiceTyping(cancel = false)
         keyPopupManager?.hidePopup(immediate = true)
+        // If the copied-text chip already had its showing, that showing is spent: it must not
+        // come back the next time the keyboard is brought up. A fresh copy re-arms it.
+        clipSuggestion.onKeyboardHidden()
         // The window is gone but the field may still hold focus. Re-evaluate instead of
         // tearing anything down: the volume observer and proximity sensor stay registered
         // so triggers keep firing after a spectator swipes the keyboard away.
@@ -699,7 +698,7 @@ class CustomKeyboardService : InputMethodService() {
             if (prevWord.isNotEmpty()) {
                 lastCommittedWord = prevWord
             }
-            refreshTopBar()
+            scheduleTopBarRefresh()
         }
     }
 
@@ -837,6 +836,9 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     private fun render() {
+        // The whole keyboard is rebuilt here, so a queued partial refresh is redundant.
+        topBarRefreshHandler.removeCallbacks(topBarRefreshRunnable)
+        topBarRefreshPending = false
         refreshActivePalette()
         applyWindowChrome()
         keyPopupManager?.applyTheme()
@@ -886,6 +888,28 @@ class CustomKeyboardService : InputMethodService() {
         if (currentMode != Mode.CLIPBOARD && currentMode != Mode.QUICK_MENU && currentMode != Mode.NUMBERS && currentMode != Mode.SYMBOLS) {
             rootContainer.addView(buildBottomRow())
         }
+    }
+
+    private val topBarRefreshHandler = Handler(Looper.getMainLooper())
+    private var topBarRefreshPending = false
+    private val topBarRefreshRunnable = Runnable {
+        topBarRefreshPending = false
+        refreshTopBar()
+    }
+
+    /**
+     * Rebuilds the top bar at most once per frame, off the touch and commit path.
+     *
+     * Every key press used to rebuild it twice: once from handleKeyCommit, and again from
+     * onUpdateSelection, which the target app fires as soon as the committed text moves the
+     * cursor. Each rebuild is an InputConnection round trip, a full suggestion pass and a
+     * fresh view hierarchy, all on the main thread while the next touch event waits.
+     * Coalescing them halves that work and lets the touch stream finish first.
+     */
+    private fun scheduleTopBarRefresh() {
+        if (topBarRefreshPending) return
+        topBarRefreshPending = true
+        topBarRefreshHandler.post(topBarRefreshRunnable)
     }
 
     private fun refreshTopBar() {
@@ -1034,7 +1058,7 @@ class CustomKeyboardService : InputMethodService() {
             )
         } else emptyList()
 
-        val hasPendingMedia = !userStartedTyping && wordBuffer.isEmpty() && (pendingClipText != null || pendingScreenshotUri != null)
+        val hasPendingMedia = !userStartedTyping && wordBuffer.isEmpty() && (clipSuggestion.isOfferable || pendingScreenshotUri != null)
 
         return when {
             isVoiceListening -> {
@@ -1614,7 +1638,7 @@ class CustomKeyboardService : InputMethodService() {
 
         // 1. Show copied text or screenshot 1st if user hasn't started typing yet
         if (!userStartedTyping && wordBuffer.isEmpty()) {
-            val clipText = pendingClipText
+            val clipText = if (clipSuggestion.isOfferable) clipSuggestion.text else null
             val shotUri = pendingScreenshotUri
 
             if (shotUri != null && pendingScreenshotTime > pendingClipTime) {
@@ -1623,9 +1647,11 @@ class CustomKeyboardService : InputMethodService() {
                 if (!clipText.isNullOrBlank()) {
                     if (!expressive) container.addView(createSuggestionDivider())
                     container.addView(buildCopiedTextChip(clipText))
+                    clipSuggestion.onChipRendered()
                 }
             } else if (!clipText.isNullOrBlank()) {
                 container.addView(buildCopiedTextChip(clipText))
+                clipSuggestion.onChipRendered()
                 hasLeadingChip = true
                 if (shotUri != null) {
                     if (!expressive) container.addView(createSuggestionDivider())
@@ -1704,10 +1730,10 @@ class CustomKeyboardService : InputMethodService() {
         container.setOnClickListener {
             container.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
             currentInputConnection?.commitText(text, 1)
-            lastPastedClipText = text
-            pendingClipText = null
+            // Tapping it spends this copy for good.
+            clipSuggestion.onChipUsed()
             userStartedTyping = true
-            refreshTopBar()
+            scheduleTopBarRefresh()
         }
 
         return container
@@ -1950,7 +1976,7 @@ class CustomKeyboardService : InputMethodService() {
             }
             clearWordBuffers()
             currentInputConnection?.commitText("${item.text} ", 1)
-            refreshTopBar()
+            scheduleTopBarRefresh()
         }
         return tv
     }
@@ -3740,8 +3766,10 @@ class CustomKeyboardService : InputMethodService() {
         r4.addView(makeSpecialKey("ABC", weight = 1.25f) { switchMode(Mode.LETTERS) })
         val symbolToggleLabel = if (currentLang == Lang.AR) "!\u061f#" else "!?#"
         r4.addView(makeSpecialKey(symbolToggleLabel, weight = 1.25f) { switchMode(Mode.SYMBOLS) })
-        r4.addView(makeNumberKey("0", weight = 1.8f) { commitLetter("0") })
-        r4.addView(makeSpecialKey(",", weight = 0.85f) { commitPunctuationOrSpace(",") })
+        // Amr (Dec 13 2026): the 0 and the comma swap places on this row. The wide slot keeps
+        // its width and now holds the comma; the 0 takes the narrow slot the comma had.
+        r4.addView(makeSpecialKey(",", weight = 1.8f) { commitPunctuationOrSpace(",") })
+        r4.addView(makeNumberKey("0", weight = 0.85f) { commitLetter("0") })
         r4.addView(makeSpecialKey(".", weight = 0.85f) { commitPunctuationOrSpace(".") })
         r4.addView(makeSpecialKey("=", weight = 0.85f) { commitSymbol("=") })
         r4.addView(makeEnterKey(weight = 1.35f))
@@ -4762,7 +4790,7 @@ class CustomKeyboardService : InputMethodService() {
                                 clearWordBuffers()
                                 val tb = currentInputConnection?.getTextBeforeCursor(4000, 0)
                                 covertManager.handleBackspace(tb)
-                                refreshTopBar()
+                                scheduleTopBarRefresh()
                             }
                             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
                         } else {
@@ -4960,7 +4988,7 @@ class CustomKeyboardService : InputMethodService() {
                         // Cursor was moved away from the word being typed - drop the in-progress
                         // suggestion buffer rather than keep suggesting against stale text.
                         clearWordBuffers()
-                        refreshTopBar()
+                        scheduleTopBarRefresh()
                     }
                     true
                 }
@@ -5035,6 +5063,9 @@ class CustomKeyboardService : InputMethodService() {
     ) {
         view.isClickable = true
         view.isHapticFeedbackEnabled = true
+        // Built once per key instead of on every ACTION_DOWN; the colour cannot change
+        // without the keyboard being rebuilt.
+        val pressedBackground = keyBackground(pressColor, radiusDp)
         var pressed = false
         var isLongPressed = false
         var downRawX = 0f
@@ -5089,7 +5120,7 @@ class CustomKeyboardService : InputMethodService() {
                         longPressHandler.postDelayed(longPressRunnable, 280)
                     }
                     v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
-                    v.background = keyBackground(pressColor, radiusDp)
+                    v.background = pressedBackground
                     if (popupLabel != null) {
                         keyPopupManager?.showPopup(v, popupLabel, popupHint, hasAlternates = variations.size > 1 || twoRowSplit != null)
                     }
@@ -5209,7 +5240,7 @@ class CustomKeyboardService : InputMethodService() {
                 shiftOn = false
                 refreshAfterShiftAutoOff()
             } else {
-                refreshTopBar()
+                scheduleTopBarRefresh()
             }
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in handleKeyCommit", e)
@@ -5239,7 +5270,7 @@ class CustomKeyboardService : InputMethodService() {
             }
             handleKeyCommit(text, isLetter = false)
             if (wordBuffer.isNotEmpty()) clearWordBuffers()
-            refreshTopBar()
+            scheduleTopBarRefresh()
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in commitSymbol", e)
         }
@@ -5267,7 +5298,7 @@ class CustomKeyboardService : InputMethodService() {
             }
             handleKeyCommit(boundary, isLetter = false)
             clearWordBuffers()
-            refreshTopBar()
+            scheduleTopBarRefresh()
         } catch (e: Exception) {
             android.util.Log.e("CustomKeyboard", "Error in commitPunctuationOrSpace", e)
         }
@@ -5294,7 +5325,7 @@ class CustomKeyboardService : InputMethodService() {
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
             }
             clearWordBuffers()
-            refreshTopBar()
+            scheduleTopBarRefresh()
             return
         }
 
@@ -5320,7 +5351,7 @@ class CustomKeyboardService : InputMethodService() {
                 touchPointBuffer.removeAt(touchPointBuffer.size - 1)
             }
         }
-        refreshTopBar()
+        scheduleTopBarRefresh()
     }
 
     private fun onShiftTapped() {
@@ -5495,7 +5526,7 @@ class CustomKeyboardService : InputMethodService() {
                 }
             }
         }
-        refreshTopBar()
+        scheduleTopBarRefresh()
     }
 
     private fun sendHardwareEnter(ic: android.view.inputmethod.InputConnection?) {

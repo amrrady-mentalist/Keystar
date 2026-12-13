@@ -1561,7 +1561,26 @@ object Dictionary {
 
             scoredList.sortByDescending { it.second }
 
-            for ((cand, _) in scoredList) {
+            // Context beats the bare echo (see SuggestionRanker). When the typed word is already
+            // a complete word, its exact match carries a large fixed bonus plus a much better
+            // corpus rank than any other form of it, so it always won the top slot - even after
+            // he had taught the keyboard that a different form follows this same previous word.
+            // If his own usage supports another form here, that form goes first; the echo stays,
+            // one place down. Nothing else in the order changes.
+            val orderedCandidates = SuggestionRanker.promoteContextVariant(
+                items = scoredList,
+                query = query,
+                key = { it.first.key },
+                hasContext = { candidate ->
+                    val c = candidate.first
+                    c.key != query && (
+                        UserHabitsManager.getBigramScore(p1, c.word) > 0 ||
+                            (p2.isNotEmpty() && UserHabitsManager.getTrigramScore(p2, p1, c.word) > 0)
+                        )
+                }
+            )
+
+            for ((cand, _) in orderedCandidates) {
                 if (isMatchingLanguage(cand.word, isArabic) && seenWords.add(cand.key)) {
                     val cased = if (!isArabic) matchCasing(prefix, cand.word) else cand.word
                     wordCompletions.add(SuggestionItem(text = cased, isEmoji = false, isPrimary = false, isCorrection = false))
