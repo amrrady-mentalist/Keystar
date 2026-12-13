@@ -52,4 +52,27 @@ object SuggestionRanker {
         items.forEachIndexed { index, item -> if (index != promoteAt) reordered.add(item) }
         return reordered
     }
+
+    /**
+     * Puts a spelling correction first when the word actually typed is not a word.
+     *
+     * SymSpell already finds the correction; the problem was its position. A typo fix is scored
+     * with a heavy per-edit penalty, so any prefix completion and the generic fallback words
+     * ranked above it. When nothing he typed is a real word, the fix is the only useful first
+     * suggestion. A word he really typed, or one from his personal dictionary, is left alone.
+     */
+    fun <T> promoteCorrection(
+        items: List<T>,
+        queryIsKnownWord: Boolean,
+        isCorrection: (T) -> Boolean
+    ): List<T> {
+        if (items.size < 2 || queryIsKnownWord) return items
+        val correctionAt = items.indexOfFirst { isCorrection(it) }
+        if (correctionAt <= 0) return items
+
+        val reordered = ArrayList<T>(items.size)
+        reordered.add(items[correctionAt])
+        items.forEachIndexed { index, item -> if (index != correctionAt) reordered.add(item) }
+        return reordered
+    }
 }

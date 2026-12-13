@@ -1583,7 +1583,15 @@ object Dictionary {
             for ((cand, _) in orderedCandidates) {
                 if (isMatchingLanguage(cand.word, isArabic) && seenWords.add(cand.key)) {
                     val cased = if (!isArabic) matchCasing(prefix, cand.word) else cand.word
-                    wordCompletions.add(SuggestionItem(text = cased, isEmoji = false, isPrimary = false, isCorrection = false))
+                    // isPrefix == false means this candidate came from SymSpell as a typo fix.
+                    wordCompletions.add(
+                        SuggestionItem(
+                            text = cased,
+                            isEmoji = false,
+                            isPrimary = false,
+                            isCorrection = !cand.isPrefix
+                        )
+                    )
                 }
             }
 
@@ -1680,7 +1688,18 @@ object Dictionary {
             }
         }
 
-        return result
+        // A word that is not in the dictionary leads with its correction. SymSpell already
+        // produced the candidate above; this only decides where it sits, so a misspelling is
+        // not pushed behind prefix completions and the generic fallback words. A word he really
+        // typed, or one in his personal dictionary, is left exactly as it was.
+        val typed = currentWord.trim()
+        val ordered = SuggestionRanker.promoteCorrection(
+            items = result,
+            queryIsKnownWord = typed.isEmpty() || isKnownWord(typed, isArabic),
+            isCorrection = { it.isCorrection }
+        )
+
+        return ordered
             .filter { !it.isEmoji && isMatchingLanguage(it.text, isArabic) }
             .take(limit)
     }

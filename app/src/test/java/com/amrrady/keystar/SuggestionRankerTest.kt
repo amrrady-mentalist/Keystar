@@ -9,6 +9,15 @@ class SuggestionRankerTest {
 
     private data class Cand(val word: String, val context: Boolean)
 
+    private data class Sugg(val text: String, val correction: Boolean)
+
+    private fun correctOrder(words: List<Pair<String, Boolean>>, known: Boolean): List<String> =
+        SuggestionRanker.promoteCorrection(
+            items = words.map { Sugg(it.first, it.second) },
+            queryIsKnownWord = known,
+            isCorrection = { it.correction }
+        ).map { it.text }
+
     private fun order(words: List<Pair<String, Boolean>>, query: String): List<String> =
         SuggestionRanker.promoteContextVariant(
             items = words.map { Cand(it.first, it.second) },
@@ -70,5 +79,29 @@ class SuggestionRankerTest {
     fun emptyQueryAndSingleItemsAreSafe() {
         assertEquals(listOf("one"), order(listOf("one" to true), "one"))
         assertEquals(listOf("one", "ones"), order(listOf("one" to false, "ones" to true), ""))
+    }
+
+    @Test
+    fun aMisspelledWordLeadsWithItsCorrection() {
+        val ordered = correctOrder(listOf("recieveing" to false, "Hello" to false, "receive" to true), known = false)
+        assertEquals(listOf("receive", "recieveing", "Hello"), ordered)
+    }
+
+    @Test
+    fun aRealWordKeepsItsOwnOrder() {
+        val ordered = correctOrder(listOf("form" to false, "forms" to false, "from" to true), known = true)
+        assertEquals(listOf("form", "forms", "from"), ordered)
+    }
+
+    @Test
+    fun nothingMovesWhenThereIsNoCorrection() {
+        val ordered = correctOrder(listOf("Hello" to false, "OK" to false), known = false)
+        assertEquals(listOf("Hello", "OK"), ordered)
+    }
+
+    @Test
+    fun aCorrectionAlreadyFirstStaysPut() {
+        val ordered = correctOrder(listOf("receive" to true, "Hello" to false), known = false)
+        assertEquals(listOf("receive", "Hello"), ordered)
     }
 }
