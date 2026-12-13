@@ -56,7 +56,11 @@ object Dictionary {
     private var arSymSpell: SymSpellIndex? = null
 
     private var emojiMap: Map<String, List<String>> = emptyMap()
+    @Volatile
     private var nextWordsMap: Map<String, List<String>> = emptyMap()
+    @Volatile
+    private var nextWordsLoadRequested = false
+    private var appContextRef: Context? = null
 
     // QWERTY keyboard neighbor keys for typo detection
     private val qwertyNeighbors = mapOf(
@@ -406,6 +410,7 @@ object Dictionary {
         if (isLoaded || isLoading) return
         isLoading = true
         val appContext = context.applicationContext
+        appContextRef = appContext
         UserHabitsManager.init(appContext)
         SelfDictionaryManager.init(appContext)
 
@@ -541,41 +546,10 @@ object Dictionary {
                     tempEmojiMap["\u0634\u0643\u0631\u0627"] = listOf("\uD83D\uDE4F", "\uD83C\uDF39", "\u2764\ufe0f")
                 }
 
-                // 4. Load Next-Word transitions map
-                val tempNextWordsMap = mutableMapOf<String, List<String>>()
-                try {
-                    openAssetReader(appContext, "next_words.json")?.use { reader ->
-                        val jsonStr = reader.readText()
-                        val json = JSONObject(jsonStr)
-                        val keys = json.keys()
-                        while (keys.hasNext()) {
-                            val k = keys.next()
-                            val arr = json.getJSONArray(k)
-                            val list = ArrayList<String>(arr.length())
-                            for (j in 0 until arr.length()) {
-                                list.add(arr.getString(j))
-                            }
-                            tempNextWordsMap[k] = list
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Using fallback next words map", e)
-                }
-
-                if (tempNextWordsMap.isEmpty()) {
-                    tempNextWordsMap["let's"] = listOf("go", "do", "see", "meet", "try")
-                    tempNextWordsMap["how"] = listOf("are", "is", "to", "do", "much")
-                    tempNextWordsMap["what"] = listOf("is", "are", "do", "you", "time")
-                    tempNextWordsMap["thank"] = listOf("you", "God", "everyone")
-                    tempNextWordsMap["thanks"] = listOf("for", "a", "lot", "bro")
-                    tempNextWordsMap["good"] = listOf("morning", "night", "job", "luck")
-                    tempNextWordsMap["\u0635\u0628\u0627\u062d"] = listOf("\u0627\u0644\u062e\u064a\u0631", "\u0627\u0644\u0648\u0631\u062f", "\u0627\u0644\u0646\u0648\u0631")
-                    tempNextWordsMap["\u0645\u0633\u0627\u0621"] = listOf("\u0627\u0644\u062e\u064a\u0631", "\u0627\u0644\u0646\u0648\u0631", "\u0627\u0644\u0648\u0631\u062f")
-                    tempNextWordsMap["\u0634\u0643\u0631\u0627"] = listOf("\u062c\u0632\u064a\u0644\u0627", "\u0644\u0643", "\u064a\u0627")
-                    tempNextWordsMap["\u0625\u0646"] = listOf("\u0634\u0627\u0621", "\u0627\u0644\u0644\u0647")
-                    tempNextWordsMap["\u0627\u0644\u062d\u0645\u062f"] = listOf("\u0644\u0644\u0647")
-                }
-
+                // 4. The next-word table is deliberately NOT parsed here. It is the biggest
+                // asset after the dictionary and it is only needed once the suggestion bar
+                // asks for a next word, so it loads on first use instead of in the keyboard's
+                // cold start (see ensureNextWordsLoaded).
                 enKeys = tempEnKeys
                 enEntries = tempEnArray
                 enFrequentEntries = tempEnFrequent
@@ -589,7 +563,6 @@ object Dictionary {
                 arWordSet = tempArSet
                 arSymSpell = tempArSymSpell
                 emojiMap = tempEmojiMap
-                nextWordsMap = tempNextWordsMap
 
                 isLoaded = true
                 isLoading = false
@@ -1067,7 +1040,41 @@ object Dictionary {
         }
     }
 
+    /**
+     * Parses the bundled next-word table once, on the background executor, the first time the
+     * suggestion path actually needs it. Until it is ready the built-in phrase map is used, so
+     * the first keystrokes simply get less context instead of the keyboard stalling on startup.
+     */
+    private fun ensureNextWordsLoaded() {
+        if (nextWordsLoadRequested) return
+        nextWordsLoadRequested = true
+        val ctx = appContextRef ?: return
+        executor.execute {
+            try {
+                val loaded = HashMap<String, List<String>>(8192)
+                openAssetReader(ctx, "next_words.json")?.use { reader ->
+                    val json = JSONObject(reader.readText())
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val arr = json.getJSONArray(k)
+                        val list = ArrayList<String>(arr.length())
+                        for (j in 0 until arr.length()) list.add(arr.getString(j))
+                        loaded[k] = list
+                    }
+                }
+                if (loaded.isNotEmpty()) {
+                    nextWordsMap = loaded
+                    Log.d(TAG, "Next-word table loaded: ${loaded.size} keys")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not load next-word table", e)
+            }
+        }
+    }
+
     private fun assetNextWordPosition(prevWord: String, prevPrevWord: String, candidateKey: String, isArabic: Boolean): Int {
+        ensureNextWordsLoaded()
         if (prevWord.isEmpty()) return -1
         val norm1 = if (isArabic) normalizeArabic(prevWord) else prevWord
         if (prevPrevWord.isNotEmpty()) {
@@ -1101,6 +1108,7 @@ object Dictionary {
      * positional transition rank, and UserHabitsManager personal trigrams/bigrams.
      */
     fun getNextWords(previousWords: List<String>, isArabic: Boolean, limit: Int = 8): List<String> {
+        ensureNextWordsLoaded()
         val words = previousWords.map { it.trim() }.filter { it.isNotEmpty() }
         if (words.isEmpty()) return emptyList()
 
