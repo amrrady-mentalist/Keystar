@@ -285,6 +285,33 @@ class CovertManager private constructor(private val context: Context) {
             prefs.edit().putBoolean("key_text_peek_local_notification", value).apply()
         }
 
+    // ---------- Typo (blind-type peek) Magic Effect ----------
+    // Records the key the spectator really hits and prints a physical neighbour of it instead.
+    var isTypoEnabled: Boolean
+        get() = prefs.getBoolean("key_typo_enabled", false)
+        set(value) {
+            prefs.edit().putBoolean("key_typo_enabled", value).apply()
+        }
+
+    // Shortest recorded word that may fire the effect, so a stray backspace can never dispatch.
+    var typoMinLength: Int
+        get() = prefs.getInt("key_typo_min_length", 2).coerceIn(2, 5)
+        set(value) {
+            prefs.edit().putInt("key_typo_min_length", value.coerceIn(2, 5)).apply()
+        }
+
+    var typoSendToInject: Boolean
+        get() = prefs.getBoolean("key_typo_send_inject", true)
+        set(value) {
+            prefs.edit().putBoolean("key_typo_send_inject", value).apply()
+        }
+
+    var typoLocalNotification: Boolean
+        get() = prefs.getBoolean("key_typo_local_notification", true)
+        set(value) {
+            prefs.edit().putBoolean("key_typo_local_notification", value).apply()
+        }
+
     /**
      * Extracts payload for Universal Text Peek based on current mode and text around cursor in writing area.
      * In "cursor_line" (or "last_word") mode, extracts the entire content of the line the cursor is currently on.

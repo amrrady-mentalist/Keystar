@@ -531,6 +531,24 @@ object TriggerManager {
     }
 
     /**
+     * Dispatches a finished Typo word.
+     *
+     * Typo carries its own trigger - the backspace that empties the recorded word - so it never
+     * waits in the pending queue and never needs the volume, proximity, enter or timer trigger.
+     * Delivery uses the same two paths as every other effect: the local notification and the
+     * Inject API.
+     */
+    fun dispatchTypoWord(word: String, context: Context, covertManager: CovertManager) {
+        if (word.isBlank()) return
+        if (covertManager.typoLocalNotification) {
+            DeletePeekMemory.showPushNotification(context, word)
+        }
+        if (covertManager.typoSendToInject && covertManager.isInjectApiEnabled) {
+            covertManager.dispatchInjectApi(word)
+        }
+    }
+
+    /**
      * Fires trigger from any source (Volume button, Proximity sensor, or Manual test button).
      * When Text Replacement from API is enabled, checks the API for the latest information
      * immediately upon trigger activation and performs replacement with the newest data.

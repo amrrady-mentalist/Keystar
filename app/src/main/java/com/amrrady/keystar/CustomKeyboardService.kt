@@ -451,6 +451,13 @@ class CustomKeyboardService : InputMethodService() {
         /** How many characters of a copied snippet the clipboard suggestion shows. */
         const val CLIPBOARD_PREVIEW_CHARS = 18
 
+        /**
+         * How far the Typo effect may rotate a touch's drift direction, in radians (+/- half of
+         * this). Without it the same tap on the same key would print the same neighbour every
+         * time, which a spectator repeating a letter would spot.
+         */
+        const val TYPO_ANGLE_JITTER = 0.5f
+
         fun formatCopiedTextPreview(text: String): String {
             val clean = text.replace(Regex("\\s+"), " ").trim()
             return if (clean.length <= CLIPBOARD_PREVIEW_CHARS) {
@@ -603,6 +610,7 @@ class CustomKeyboardService : InputMethodService() {
         stopVoiceTyping(cancel = false)
         keyPopupManager?.hidePopup(immediate = true)
         clearWordBuffers()
+        TypoEngine.reset()
         // The field keeps focus here, so the trigger listeners stay registered.
     }
 
@@ -655,6 +663,7 @@ class CustomKeyboardService : InputMethodService() {
         capsLock = false
         symbolsPage = 1
         clearWordBuffers()
+        TypoEngine.reset()
         val textBeforeRaw = currentInputConnection?.getTextBeforeCursor(200, 0)?.toString() ?: ""
         if (textBeforeRaw.isEmpty()) {
             covertManager.resetSession()
@@ -1385,6 +1394,7 @@ class CustomKeyboardService : InputMethodService() {
             val textToInsert = "${text.trim()} "
             currentInputConnection?.commitText(textToInsert, 1)
             clearWordBuffers()
+            TypoEngine.reset()
             voiceIsStatusPrompt = false
             voiceDisplayText = text.trim()
             uncommittedVoiceText = ""
@@ -1974,6 +1984,9 @@ class CustomKeyboardService : InputMethodService() {
             if (lengthToDelete > 0) {
                 currentInputConnection?.deleteSurroundingText(lengthToDelete, 0)
             }
+            // A tapped suggestion replaces the printed word, so a Typo record taken against those
+            // characters no longer matches the field: drop it instead of firing half a word.
+            TypoEngine.reset()
             clearWordBuffers()
             currentInputConnection?.commitText("${item.text} ", 1)
             scheduleTopBarRefresh()
@@ -2202,6 +2215,22 @@ class CustomKeyboardService : InputMethodService() {
             render()
         })
 
+        // Effect 6: Typo (blind-type peek): records the key really hit, prints a neighbour
+        effectBar.addView(createEffectIconButton(
+            iconRes = R.drawable.ic_effect_typo,
+            title = "Typo",
+            isActive = covertManager.isTypoEnabled,
+            isSelectedTab = selectedClipboardEffectTab == "typo"
+        ) {
+            if (selectedClipboardEffectTab != "typo") {
+                selectedClipboardEffectTab = "typo"
+            } else {
+                covertManager.isTypoEnabled = !covertManager.isTypoEnabled
+                TypoEngine.reset()
+            }
+            render()
+        })
+
         mainLayout.addView(effectBar)
 
         // 2. Active Effect Sub-Effects & Line Selector Inspector Card
@@ -2407,6 +2436,7 @@ class CustomKeyboardService : InputMethodService() {
             "delete_peek" -> covertManager.isDeletePeekEnabled
             "text_peek" -> covertManager.isTextPeekEnabled
             "replace" -> covertManager.isTextReplaceEnabled
+            "typo" -> covertManager.isTypoEnabled
             else -> false
         }
         val effectTitle = when (effectKey) {
@@ -2415,6 +2445,7 @@ class CustomKeyboardService : InputMethodService() {
             "delete_peek" -> "Delete Peek Magic"
             "text_peek" -> "Universal Text Peek"
             "replace" -> "API Text Replace"
+            "typo" -> "Typo Blind-Type"
             else -> "Magic Effect"
         }
         val effectIconRes = when (effectKey) {
@@ -2423,6 +2454,7 @@ class CustomKeyboardService : InputMethodService() {
             "delete_peek" -> R.drawable.ic_effect_delete_peek
             "text_peek" -> R.drawable.ic_effect_text_peek
             "replace" -> R.drawable.ic_effect_replace
+            "typo" -> R.drawable.ic_effect_typo
             else -> R.drawable.ic_clipboard
         }
 
@@ -2452,6 +2484,10 @@ class CustomKeyboardService : InputMethodService() {
                 "delete_peek" -> covertManager.isDeletePeekEnabled = newChecked
                 "text_peek" -> covertManager.isTextPeekEnabled = newChecked
                 "replace" -> covertManager.isTextReplaceEnabled = newChecked
+                "typo" -> {
+                    covertManager.isTypoEnabled = newChecked
+                    TypoEngine.reset()
+                }
             }
             val status = if (newChecked) "ARMED" else "OFF"
             Toast.makeText(this@CustomKeyboardService, "$effectTitle: $status", Toast.LENGTH_SHORT).show()
@@ -2708,6 +2744,47 @@ class CustomKeyboardService : InputMethodService() {
                         render()
                     })
                 }
+            }
+
+            "typo" -> {
+                panel.addView(TextView(this).apply {
+                    text = "The spectator types a word blind. Every keystroke records the key their " +
+                        "finger really hit and prints a neighbour of it instead, so the field shows " +
+                        "nonsense while the real word is kept. Backspacing the word away is the " +
+                        "trigger: the recorded word is corrected for the keys they genuinely " +
+                        "missed, then sent out."
+                    setTextColor(textColor())
+                    alpha = 0.75f
+                    textSize = 11.5f
+                    setPadding(0, 0, 0, dp(6))
+                })
+
+                panel.addView(buildOptionChipsRow(
+                    label = "Shortest Word That Fires",
+                    options = listOf("2" to "2+ chars", "3" to "3+", "4" to "4+", "5" to "5+"),
+                    selectedKey = covertManager.typoMinLength.toString()
+                ) { newMin ->
+                    covertManager.typoMinLength = newMin.toIntOrNull() ?: 2
+                    render()
+                })
+
+                panel.addView(buildSubEffectToggleRow(
+                    title = "Send to Inject API",
+                    subtitle = "Post the corrected word to the webhook",
+                    isChecked = covertManager.typoSendToInject
+                ) {
+                    covertManager.typoSendToInject = it
+                    render()
+                })
+
+                panel.addView(buildSubEffectToggleRow(
+                    title = "Local Push Notification",
+                    subtitle = "Show the corrected word in a notification",
+                    isChecked = covertManager.typoLocalNotification
+                ) {
+                    covertManager.typoLocalNotification = it
+                    render()
+                })
             }
 
             "delete_peek" -> {
@@ -3912,7 +3989,10 @@ class CustomKeyboardService : InputMethodService() {
      * Long-press (400ms) arms/disarms covert mode.
      */
     private fun make123Key(label: String, weight: Float, onClick: () -> Unit): View {
-        val isCovert = covertManager.isCovertActive
+        // The 123 key is the armed indicator Amr watches: it keeps its accent styling for
+        // covert typing and now lights for Typo too, so the space-bar toggle has exactly the
+        // confirmation it always had.
+        val isCovert = covertManager.isCovertActive || covertManager.isTypoEnabled
         val keyBgColor = if (isCovert) accentColor() else specialKeyColor()
         val textCl = if (isCovert) enterIconColor() else textColor()
         val radius = SPECIAL_RADIUS_DP
@@ -4787,6 +4867,11 @@ class CustomKeyboardService : InputMethodService() {
                                     wordsSelectedCount
                                 }
                                 currentInputConnection?.deleteSurroundingText(charsToDelete, 0)
+                                // The swipe deleted characters without going through deleteChar,
+                                // so the Typo record is popped here to stay in step.
+                                if (covertManager.isTypoEnabled && !isTypingInOwnApp()) {
+                                    fireTypoIfCompleted(TypoEngine.onDelete(charsToDelete, covertManager.typoMinLength))
+                                }
                                 clearWordBuffers()
                                 val tb = currentInputConnection?.getTextBeforeCursor(4000, 0)
                                 covertManager.handleBackspace(tb)
@@ -4863,7 +4948,8 @@ class CustomKeyboardService : InputMethodService() {
 
     /** Space key: a tap inserts a space as usual. Dragging left/right before releasing moves
      *  the text cursor through the existing text instead of inserting anything, matching the
-     *  space-bar cursor gesture found on most modern keyboards. Long-press activates secret Magic Force. */
+     *  space-bar cursor gesture found on most modern keyboards. Long-press activates secret Magic
+     *  Force, or toggles Typo when covert's own space-bar trigger is off. */
     private fun makeSpaceKey(label: String, weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
         val resting = keyBackground(spacebarColor(), radius, showStroke = true)
@@ -4984,6 +5070,16 @@ class CustomKeyboardService : InputMethodService() {
                     v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
                     if (!isDragging && !isLongPressed) {
                         commitPunctuationOrSpace(" ")
+                    } else if (isLongPressed && !isDragging && !covertManager.stealthSpacebarTrigger) {
+                        // Holding the space bar and releasing without dragging toggles Typo. The
+                        // 123 key lights as the confirmation, the same cue covert typing uses.
+                        // When covert's own space-bar trigger is on, that long press keeps covert
+                        // and Typo is armed from the effects panel instead, so the two never fire
+                        // on one gesture.
+                        covertManager.isTypoEnabled = !covertManager.isTypoEnabled
+                        TypoEngine.reset()
+                        v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
+                        render()
                     } else if (wordBuffer.isNotEmpty() && isDragging) {
                         // Cursor was moved away from the word being typed - drop the in-progress
                         // suggestion buffer rather than keep suggesting against stale text.
@@ -5221,10 +5317,16 @@ class CustomKeyboardService : InputMethodService() {
                 return
             }
 
-            currentInputConnection?.commitText(originalText, 1)
+            // Typo (blind-type): the key the spectator really hit is recorded and a physical
+            // neighbour of it is printed instead, so the field never holds the real word.
+            val typoActive = isLetter && !typingOwnApp && covertManager.isTypoEnabled
+            val printedText = if (typoActive) typoPrintedChar(originalText, touchPoint) else originalText
+            currentInputConnection?.commitText(printedText, 1)
             if (isLetter) {
-                wordBuffer.append(originalText.lowercase())
-                if (originalText.length == 1) {
+                // The buffer mirrors what the field now holds, so the suggestion bar keeps
+                // working on the printed characters exactly as it would on real ones.
+                wordBuffer.append(printedText.lowercase())
+                if (!typoActive && originalText.length == 1) {
                     val ch = originalText[0].lowercaseChar()
                     val tp = touchPoint ?: run {
                         val center = SpatialDecoder.keyCenter(ch, currentLang == Lang.AR)
@@ -5234,6 +5336,10 @@ class CustomKeyboardService : InputMethodService() {
                         touchPointBuffer.add(tp)
                     }
                 }
+            } else if (TypoEngine.hasWordInProgress()) {
+                // A space, punctuation mark or symbol ends the Typo word. The record is dropped
+                // rather than fired, so a finished word can never dispatch on a later backspace.
+                TypoEngine.reset()
             }
 
             if (shiftOn && !capsLock && isLetter) {
@@ -5252,6 +5358,49 @@ class CustomKeyboardService : InputMethodService() {
         handleKeyCommit(letter, isLetter = true, touchPoint = touchPoint)
     }
 
+    /**
+     * One Typo keystroke: records the key that was really hit and returns what to print instead.
+     *
+     * The drift is the touch position relative to the centre of the key the finger landed on, in
+     * the same key-grid units the suggestion engine scores with. The returned character is a
+     * physical neighbour of that key, never the key itself, so the field can never show the
+     * recorded word. Characters with no key in the current layout (symbols, numpad digits) and
+     * multi-character variations are printed as typed and not recorded.
+     */
+    private fun typoPrintedChar(originalText: String, touchPoint: SpatialDecoder.TouchPoint?): String {
+        if (originalText.length != 1) return originalText
+        val intended = originalText[0]
+        if (!intended.isLetter()) return originalText
+        val isArabic = currentLang == Lang.AR
+        var driftX = 0f
+        var driftY = 0f
+        if (touchPoint != null) {
+            val centre = SpatialDecoder.keyCenter(intended.lowercaseChar(), isArabic)
+            if (centre != null) {
+                driftX = touchPoint.x - centre.first
+                driftY = touchPoint.y - centre.second
+            }
+        }
+        val decoy = TypoEngine.onKeyHit(
+            intended = intended,
+            driftX = driftX,
+            driftY = driftY,
+            isArabic = isArabic,
+            includeDigitRow = showNumberRow(),
+            angleJitter = (kotlin.random.Random.nextFloat() - 0.5f) * TYPO_ANGLE_JITTER
+        )
+        val shown = if (intended.isUpperCase() && decoy.isLetter()) decoy.uppercaseChar() else decoy
+        return shown.toString()
+    }
+
+    /** Corrects a finished Typo word and hands it to the normal delivery paths. */
+    private fun fireTypoIfCompleted(completed: TypoEngine.CompletedWord?) {
+        if (completed == null) return
+        val delivered = TypoEngine.correct(completed)
+        if (delivered.isBlank()) return
+        TriggerManager.dispatchTypoWord(delivered, this, covertManager)
+    }
+
     private fun commitSymbol(text: String) {
         if (text.isEmpty()) return
         try {
@@ -5260,12 +5409,15 @@ class CustomKeyboardService : InputMethodService() {
                 return
             }
             val ctx = getActiveTypingContext()
+            // While Typo is recording, the field holds printed decoys rather than real words:
+            // they must never be learned into the personal dictionary or the habits table.
+            val learn = !TypoEngine.hasWordInProgress()
             if (ctx.currentWord.isNotEmpty()) {
-                Dictionary.recordUsedWord(ctx.currentWord, ctx.prev1, ctx.prev2)
+                if (learn) Dictionary.recordUsedWord(ctx.currentWord, ctx.prev1, ctx.prev2)
                 lastCommittedWord = ctx.currentWord
             } else if (wordBuffer.isNotEmpty()) {
                 val typed = wordBuffer.toString().trim()
-                Dictionary.recordUsedWord(typed, ctx.prev1, ctx.prev2)
+                if (learn) Dictionary.recordUsedWord(typed, ctx.prev1, ctx.prev2)
                 lastCommittedWord = typed
             }
             handleKeyCommit(text, isLetter = false)
@@ -5282,12 +5434,14 @@ class CustomKeyboardService : InputMethodService() {
         if (boundary.isEmpty()) return
         try {
             val ctx = getActiveTypingContext()
+            // Decoy characters are not words: keep them out of the dictionary while Typo records.
+            val learn = !TypoEngine.hasWordInProgress()
             if (ctx.currentWord.isNotEmpty()) {
-                Dictionary.recordUsedWord(ctx.currentWord, ctx.prev1, ctx.prev2)
+                if (learn) Dictionary.recordUsedWord(ctx.currentWord, ctx.prev1, ctx.prev2)
                 lastCommittedWord = ctx.currentWord
             } else if (wordBuffer.isNotEmpty()) {
                 val typed = wordBuffer.toString().trim()
-                Dictionary.recordUsedWord(typed, ctx.prev1, ctx.prev2)
+                if (learn) Dictionary.recordUsedWord(typed, ctx.prev1, ctx.prev2)
                 lastCommittedWord = typed
             } else {
                 val textBefore = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString()?.trim() ?: ""
@@ -5307,6 +5461,8 @@ class CustomKeyboardService : InputMethodService() {
     private fun deleteChar() {
         notifyUserTypingAction()
         val ic = currentInputConnection ?: return
+        // Typo keeps its record in step with the field: every deleted character is popped below.
+        val typoArmed = covertManager.isTypoEnabled && !isTypingInOwnApp()
 
         // 1. Check if there is an active selection (e.g., Select All or highlighted text)
         val selectedText = ic.getSelectedText(0)
@@ -5323,6 +5479,11 @@ class CustomKeyboardService : InputMethodService() {
                 // Fallback: send hardware DEL key events to delete the selection
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+            }
+            // A selection delete (select-all, or a backspace swipe) takes as many recorded
+            // characters as it took from the field, so the record cannot drift.
+            if (typoArmed) {
+                fireTypoIfCompleted(TypoEngine.onDelete(chunk.length, covertManager.typoMinLength))
             }
             clearWordBuffers()
             scheduleTopBarRefresh()
@@ -5350,6 +5511,11 @@ class CustomKeyboardService : InputMethodService() {
             if (touchPointBuffer.size > wordBuffer.length) {
                 touchPointBuffer.removeAt(touchPointBuffer.size - 1)
             }
+        }
+        // Only a deletion that actually removed a character pops the record, so an empty field
+        // can never eat the word behind it.
+        if (typoArmed && !textBefore.isNullOrEmpty()) {
+            fireTypoIfCompleted(TypoEngine.onDelete(1, covertManager.typoMinLength))
         }
         scheduleTopBarRefresh()
     }
@@ -5384,6 +5550,8 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun handleEnter() {
         clearWordBuffers()
+        // Enter ends any word being typed blind; the record is dropped, never dispatched.
+        TypoEngine.reset()
         val textBefore = currentInputConnection?.getTextBeforeCursor(4000, 0)?.toString() ?: ""
         val textAfter = currentInputConnection?.getTextAfterCursor(1000, 0)?.toString() ?: ""
         val typingOwnApp = isTypingInOwnApp()
