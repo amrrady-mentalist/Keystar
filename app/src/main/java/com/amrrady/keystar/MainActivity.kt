@@ -602,6 +602,14 @@ class MainActivity : AppCompatActivity() {
         val switchTextPeekLocalNotif = dialog.findViewById<MaterialSwitch>(R.id.switchTextPeekLocalNotif)
         val btnTestTextPeekCapture = dialog.findViewById<Button>(R.id.btnTestTextPeekCapture)
 
+        // Typo Blind-Type Effect Views
+        val switchTypoMaster = dialog.findViewById<MaterialSwitch>(R.id.switchTypoMaster)
+        val tvTypoStatusTitle = dialog.findViewById<TextView>(R.id.tvTypoStatusTitle)
+        val layoutTypoDetails = dialog.findViewById<LinearLayout>(R.id.layoutTypoDetails)
+        val rgTypoMinLength = dialog.findViewById<RadioGroup>(R.id.rgTypoMinLength)
+        val switchTypoSendInject = dialog.findViewById<MaterialSwitch>(R.id.switchTypoSendInject)
+        val switchTypoLocalNotif = dialog.findViewById<MaterialSwitch>(R.id.switchTypoLocalNotif)
+
         // API Text Replace Effect Views
         val switchTextReplaceMaster = dialog.findViewById<MaterialSwitch>(R.id.switchTextReplaceMaster)
         val tvTextReplaceStatusTitle = dialog.findViewById<TextView>(R.id.tvTextReplaceStatusTitle)
@@ -718,6 +726,22 @@ class MainActivity : AppCompatActivity() {
             tvTextPeekStatusTitle.text = if (covertManager.isTextPeekEnabled) "Any Word / Line Peek: ACTIVE" else "Any Word / Line Peek: OFF"
             tvTextPeekStatusTitle.setTextColor(if (covertManager.isTextPeekEnabled) typedPrimary.data else typedSecondary.data)
             layoutTextPeekDetails.visibility = if (covertManager.isTextPeekEnabled) View.VISIBLE else View.GONE
+
+            // Typo Status
+            switchTypoMaster.isChecked = covertManager.isTypoEnabled
+            tvTypoStatusTitle.text = if (covertManager.isTypoEnabled) "Typo Blind-Type: ARMED" else "Typo Blind-Type: OFF"
+            tvTypoStatusTitle.setTextColor(if (covertManager.isTypoEnabled) typedPrimary.data else typedSecondary.data)
+            layoutTypoDetails.visibility = if (covertManager.isTypoEnabled) View.VISIBLE else View.GONE
+            switchTypoSendInject.isChecked = covertManager.typoSendToInject
+            switchTypoLocalNotif.isChecked = covertManager.typoLocalNotification
+            rgTypoMinLength.check(
+                when (covertManager.typoMinLength) {
+                    3 -> R.id.rbTypoMin3
+                    4 -> R.id.rbTypoMin4
+                    5 -> R.id.rbTypoMin5
+                    else -> R.id.rbTypoMin2
+                }
+            )
 
             // Text Replace Status
             switchTextReplaceMaster.isChecked = covertManager.isTextReplaceEnabled
@@ -1194,6 +1218,33 @@ class MainActivity : AppCompatActivity() {
             }
             val modeLabel = if (covertManager.textPeekMode == "cursor_line" || covertManager.textPeekMode == "last_word") "Cursor Line" else covertManager.textPeekMode
             Toast.makeText(this, "Peek Captured ($modeLabel): \"$extracted\"", Toast.LENGTH_SHORT).show()
+        }
+
+        // Typo (blind-type) listeners
+        switchTypoMaster.setOnCheckedChangeListener { _, isChecked ->
+            covertManager.isTypoEnabled = isChecked
+            TypoEngine.reset()
+            updateStatusUi()
+        }
+
+        rgTypoMinLength.setOnCheckedChangeListener { _, checkedId ->
+            covertManager.typoMinLength = when (checkedId) {
+                R.id.rbTypoMin3 -> 3
+                R.id.rbTypoMin4 -> 4
+                R.id.rbTypoMin5 -> 5
+                else -> 2
+            }
+        }
+
+        switchTypoSendInject.setOnCheckedChangeListener { _, isChecked ->
+            covertManager.typoSendToInject = isChecked
+        }
+
+        switchTypoLocalNotif.setOnCheckedChangeListener { _, isChecked ->
+            covertManager.typoLocalNotification = isChecked
+            if (isChecked && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 101)
+            }
         }
 
         // API Text Replace listeners

@@ -2727,15 +2727,6 @@ class CustomKeyboardService : InputMethodService() {
                     })
 
                     panel.addView(buildSubEffectToggleRow(
-                        title = "Spacebar Double-Tap Trigger",
-                        subtitle = "Double space triggers secret word capture",
-                        isChecked = covertManager.stealthSpacebarTrigger
-                    ) {
-                        covertManager.stealthSpacebarTrigger = it
-                        render()
-                    })
-
-                    panel.addView(buildSubEffectToggleRow(
                         title = "Stealth Haptic Feedback",
                         subtitle = "Subtle vibration confirmation on secret capture",
                         isChecked = covertManager.stealthHapticFeedback
@@ -4948,8 +4939,8 @@ class CustomKeyboardService : InputMethodService() {
 
     /** Space key: a tap inserts a space as usual. Dragging left/right before releasing moves
      *  the text cursor through the existing text instead of inserting anything, matching the
-     *  space-bar cursor gesture found on most modern keyboards. Long-press activates secret Magic
-     *  Force, or toggles Typo when covert's own space-bar trigger is off. */
+     *  space-bar cursor gesture found on most modern keyboards. Long-press toggles Typo, which is
+     *  the only effect that owns that gesture. */
     private fun makeSpaceKey(label: String, weight: Float): View {
         val radius = SPECIAL_RADIUS_DP
         val resting = keyBackground(spacebarColor(), radius, showStroke = true)
@@ -4977,15 +4968,12 @@ class CustomKeyboardService : InputMethodService() {
         val longPressRunnable = Runnable {
             if (!isDragging) {
                 isLongPressed = true
-                if (covertManager.stealthSpacebarTrigger) {
-                    covertManager.toggleCovert()
-                    tv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
-                    render()
-                } else {
-                    // Activate Drag Selection Mode for extending text selection in all directions
-                    isSelectionMode = true
-                    tv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
-                }
+                // The space-bar hold belongs to Typo alone now: covert typing no longer takes this
+                // gesture, whichever way round its own space-bar setting is. A clean hold and
+                // release toggles Typo (see ACTION_UP); holding on and dragging still extends the
+                // selection exactly as it did before.
+                isSelectionMode = true
+                tv.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)
             }
         }
         val stepPx = dp(14).toFloat()
@@ -5070,12 +5058,10 @@ class CustomKeyboardService : InputMethodService() {
                     v.animate().scaleX(1f).scaleY(1f).setDuration(80).start()
                     if (!isDragging && !isLongPressed) {
                         commitPunctuationOrSpace(" ")
-                    } else if (isLongPressed && !isDragging && !covertManager.stealthSpacebarTrigger) {
-                        // Holding the space bar and releasing without dragging toggles Typo. The
-                        // 123 key lights as the confirmation, the same cue covert typing uses.
-                        // When covert's own space-bar trigger is on, that long press keeps covert
-                        // and Typo is armed from the effects panel instead, so the two never fire
-                        // on one gesture.
+                    } else if (isLongPressed && !isDragging) {
+                        // Holding the space bar and releasing without dragging toggles Typo, always.
+                        // The 123 key lights as the confirmation. Covert typing used to share this
+                        // gesture; it does not any more, so the hold can never arm both effects.
                         covertManager.isTypoEnabled = !covertManager.isTypoEnabled
                         TypoEngine.reset()
                         v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS, HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING)

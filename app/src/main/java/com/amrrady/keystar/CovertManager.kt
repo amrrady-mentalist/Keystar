@@ -130,6 +130,12 @@ class CovertManager private constructor(private val context: Context) {
         }
 
     // Stealth mechanics
+    /**
+     * Retired. The space-bar hold now belongs to the Typo effect and arms/disarms it, so covert
+     * typing no longer reads this flag. The key is kept so an existing setting is not lost, but
+     * nothing acts on it today; covert is armed from the 123 key's own long press or the effects
+     * panel.
+     */
     var stealthSpacebarTrigger: Boolean
         get() = prefs.getBoolean("key_spacebar_trigger", true)
         set(value) {
