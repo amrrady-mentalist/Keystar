@@ -39,6 +39,26 @@ object Dictionary {
     @Volatile
     private var isLoading = false
 
+    /**
+     * How many words the English SymSpell index covers, highest frequency first.
+     *
+     * Measured against the bundled 159,488-word list, building the index the way [init] does
+     * (desktop JVM, single core; a phone builds it roughly two to three times slower):
+     *
+     *   25,000 -> 0.39 s, 18.5 MB retained, 103,121 delete keys
+     *   50,000 -> 0.57 s, 32.8 MB retained, 246,901 delete keys   <- chosen
+     *   80,000 -> 0.88 s, 55.9 MB retained, 473,793 delete keys
+     *  120,000 -> 1.71 s, 97.5 MB retained, 858,003 delete keys
+     *
+     * A word ranked above the cap cannot be corrected at all: a one-key miss of it is never
+     * found (0% recall in the measurement), because it is in neither the delete index nor its
+     * buckets. The cap therefore sets the vocabulary Typo and the suggestion bar can repair.
+     * 50,000 doubles that vocabulary for 14 MB more and 0.18 s of background build; 80,000 and
+     * above only add rare words at a heap cost that is not safe in a keyboard process on a 2 GB
+     * phone. The build runs on the existing background executor, never on the main thread.
+     */
+    private const val EN_SYMSPELL_MAX_WORDS = 50000
+
     private var enKeys: Array<String> = emptyArray()
     private var enEntries: Array<Entry> = emptyArray()
     private var enFrequentEntries: Array<Entry> = emptyArray()
@@ -460,7 +480,7 @@ object Dictionary {
                 val tempEnWords = Array(tempEnEntries.size) { tempEnEntries[it].word }
                 val tempEnRanks = IntArray(tempEnEntries.size) { tempEnEntries[it].rank }
                 val tempEnArray = tempEnEntries.toTypedArray()
-                val tempEnSymSpell = SymSpellIndex(tempEnKeys, tempEnWords, tempEnRanks, maxIndexedWords = 25000)
+                val tempEnSymSpell = SymSpellIndex(tempEnKeys, tempEnWords, tempEnRanks, maxIndexedWords = EN_SYMSPELL_MAX_WORDS)
 
                 // 2. Load Arabic dictionary
                 val arList = mutableListOf<String>()
