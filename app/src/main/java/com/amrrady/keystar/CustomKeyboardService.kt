@@ -610,7 +610,6 @@ class CustomKeyboardService : InputMethodService() {
         stopVoiceTyping(cancel = false)
         keyPopupManager?.hidePopup(immediate = true)
         clearWordBuffers()
-        TypoEngine.reset()
         // The field keeps focus here, so the trigger listeners stay registered.
     }
 
@@ -663,7 +662,6 @@ class CustomKeyboardService : InputMethodService() {
         capsLock = false
         symbolsPage = 1
         clearWordBuffers()
-        TypoEngine.reset()
         val textBeforeRaw = currentInputConnection?.getTextBeforeCursor(200, 0)?.toString() ?: ""
         if (textBeforeRaw.isEmpty()) {
             covertManager.resetSession()
@@ -4861,7 +4859,9 @@ class CustomKeyboardService : InputMethodService() {
                                 // The swipe deleted characters without going through deleteChar,
                                 // so the Typo record is popped here to stay in step.
                                 if (covertManager.isTypoEnabled && !isTypingInOwnApp()) {
-                                    fireTypoIfCompleted(TypoEngine.onDelete(charsToDelete, covertManager.typoMinLength))
+                                    fireTypoIfCompleted(
+                                        TypoEngine.onDelete(charsToDelete, covertManager.typoMinLength, typoFieldWord())
+                                    )
                                 }
                                 clearWordBuffers()
                                 val tb = currentInputConnection?.getTextBeforeCursor(4000, 0)
@@ -5373,7 +5373,8 @@ class CustomKeyboardService : InputMethodService() {
             driftY = driftY,
             isArabic = isArabic,
             includeDigitRow = showNumberRow(),
-            angleJitter = (kotlin.random.Random.nextFloat() - 0.5f) * TYPO_ANGLE_JITTER
+            angleJitter = (kotlin.random.Random.nextFloat() - 0.5f) * TYPO_ANGLE_JITTER,
+            fieldWord = typoFieldWord()
         )
         val shown = if (intended.isUpperCase() && decoy.isLetter()) decoy.uppercaseChar() else decoy
         return shown.toString()
@@ -5385,6 +5386,19 @@ class CustomKeyboardService : InputMethodService() {
         val delivered = TypoEngine.correct(completed)
         if (delivered.isBlank()) return
         TriggerManager.dispatchTypoWord(delivered, this, covertManager)
+    }
+
+    /**
+     * The word immediately before the cursor, as the editor currently holds it.
+     *
+     * Typo uses this only to check that the field still shows the characters it printed: the word
+     * that gets delivered always comes from the record, never from here.
+     */
+    private fun typoFieldWord(ic: InputConnection? = currentInputConnection): String {
+        val text = ic?.getTextBeforeCursor(96, 0)?.toString() ?: return ""
+        var i = text.length
+        while (i > 0 && isWordCharacter(text[i - 1])) i--
+        return text.substring(i)
     }
 
     private fun commitSymbol(text: String) {
@@ -5469,7 +5483,9 @@ class CustomKeyboardService : InputMethodService() {
             // A selection delete (select-all, or a backspace swipe) takes as many recorded
             // characters as it took from the field, so the record cannot drift.
             if (typoArmed) {
-                fireTypoIfCompleted(TypoEngine.onDelete(chunk.length, covertManager.typoMinLength))
+                fireTypoIfCompleted(
+                    TypoEngine.onDelete(chunk.length, covertManager.typoMinLength, typoFieldWord(ic))
+                )
             }
             clearWordBuffers()
             scheduleTopBarRefresh()
@@ -5499,9 +5515,12 @@ class CustomKeyboardService : InputMethodService() {
             }
         }
         // Only a deletion that actually removed a character pops the record, so an empty field
-        // can never eat the word behind it.
+        // can never eat the word behind it. The field is checked against what we printed, so a
+        // word the editor rewrote is dropped instead of being delivered as a fragment.
         if (typoArmed && !textBefore.isNullOrEmpty()) {
-            fireTypoIfCompleted(TypoEngine.onDelete(1, covertManager.typoMinLength))
+            fireTypoIfCompleted(
+                TypoEngine.onDelete(1, covertManager.typoMinLength, typoFieldWord(ic))
+            )
         }
         scheduleTopBarRefresh()
     }
