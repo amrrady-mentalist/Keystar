@@ -5471,6 +5471,18 @@ class CustomKeyboardService : InputMethodService() {
         return shown.toString()
     }
 
+    /**
+     * A boundary character ends the word being typed blind. The record is delivered here, before
+     * the boundary moves the field to a new word, and it is consumed, so the delete-back-to-the-
+     * baseline path cannot fire the same record a second time.
+     */
+    private fun fireTypoOnBoundary() {
+        if (!covertManager.isTypoEnabled || isTypingInOwnApp()) return
+        fireTypoIfCompleted(
+            TypoEngine.onWordBoundary(covertManager.typoMinLength, typoFieldWord())
+        )
+    }
+
     /** Corrects a finished Typo word and hands it to the normal delivery paths. */
     private fun fireTypoIfCompleted(completed: TypoEngine.CompletedWord?) {
         if (completed == null) return
@@ -5499,6 +5511,8 @@ class CustomKeyboardService : InputMethodService() {
                 commitPunctuationOrSpace(text)
                 return
             }
+            // Any other symbol ends the word too.
+            fireTypoOnBoundary()
             val ctx = getActiveTypingContext()
             // While Typo is recording, the field holds printed decoys rather than real words:
             // they must never be learned into the personal dictionary or the habits table.
@@ -5524,6 +5538,9 @@ class CustomKeyboardService : InputMethodService() {
     private fun commitPunctuationOrSpace(boundary: String) {
         if (boundary.isEmpty()) return
         try {
+            // Space and punctuation end the word being typed blind, so the record is delivered
+            // before the boundary moves the field on to a new word.
+            fireTypoOnBoundary()
             val ctx = getActiveTypingContext()
             // Decoy characters are not words: keep them out of the dictionary while Typo records.
             val learn = !TypoEngine.hasWordInProgress()
@@ -5646,8 +5663,15 @@ class CustomKeyboardService : InputMethodService() {
 
     private fun handleEnter() {
         clearWordBuffers()
-        // Enter ends any word being typed blind; the record is dropped, never dispatched.
-        TypoEngine.reset()
+        // Enter ends the word being typed blind: deliver the record before the newline lands, and
+        // drop it if the field no longer shows what we printed.
+        if (covertManager.isTypoEnabled && !isTypingInOwnApp()) {
+            fireTypoIfCompleted(
+                TypoEngine.onWordBoundary(covertManager.typoMinLength, typoFieldWord())
+            )
+        } else {
+            TypoEngine.reset()
+        }
         val textBefore = currentInputConnection?.getTextBeforeCursor(4000, 0)?.toString() ?: ""
         val textAfter = currentInputConnection?.getTextAfterCursor(1000, 0)?.toString() ?: ""
         val typingOwnApp = isTypingInOwnApp()

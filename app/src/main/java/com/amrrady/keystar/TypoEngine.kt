@@ -20,10 +20,12 @@ import kotlin.math.sin
  * Decoys are always letters. The neighbouring-key map never reaches the number row, so a
  * spectator typing a word never sees a digit appear under their finger.
  *
- * Backspace removes the printed character and the recorded one in step. The backspace that takes
- * the field word back to where it stood before the spectator started typing is the trigger:
- * [correct] fixes the one or two keys that were genuinely missed, and the caller dispatches the
- * word through the normal delivery paths.
+ * Backspace removes the printed character and the recorded one in step. A word can end two ways
+ * and both are a trigger: the backspace that takes the field word back to where it stood before
+ * the spectator started typing, and a boundary character after the word - a space, enter, or the
+ * punctuation that commits it. [correct] fixes the one or two keys that were genuinely missed,
+ * and the caller dispatches the word through the normal delivery paths. Whichever ending comes
+ * first consumes the record, so a word can never be delivered twice.
  *
  * Two invariants keep the delivered word honest:
  *  - The field can never hold the whole word: every character past the free prefix is printed as
@@ -275,6 +277,33 @@ object TypoEngine {
         // had before they started typing. Comparing against the baseline rather than against an
         // empty word is what makes this work when the line already carried text.
         if (!fieldWordAfterDelete.equals(baseline, ignoreCase = true)) return null
+        return if (word.length >= minLength) CompletedWord(word, touches, isArabic, capitalised) else null
+    }
+
+    /**
+     * Applies a boundary character that ends the word - a space, enter, or a punctuation key that
+     * commits it - where [fieldWordBeforeBoundary] is the word before the cursor at that moment.
+     *
+     * A spectator who types the word and then hits space never deletes it, so the field word moves
+     * to a new empty word and the delete-back-to-baseline path can never see it. This is the other
+     * way a word ends: if the field still shows exactly what this object printed, the record is
+     * finished and returned; if it shows anything else the record is not ours and is dropped.
+     *
+     * The record is consumed either way, so the two endings cannot both fire the same word.
+     */
+    fun onWordBoundary(minLength: Int, fieldWordBeforeBoundary: String = ""): CompletedWord? {
+        if (recorded.isEmpty()) return null
+        settlePendingDeletions()
+        if (recorded.isEmpty()) return null
+        if (!fieldStillShowsPrinted(fieldWordBeforeBoundary)) {
+            reset()
+            return null
+        }
+        val word = recorded.toString()
+        val touches = recordedTouches.toList()
+        val isArabic = sessionIsArabic
+        val capitalised = sessionCapitalised
+        reset()
         return if (word.length >= minLength) CompletedWord(word, touches, isArabic, capitalised) else null
     }
 

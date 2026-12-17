@@ -304,6 +304,80 @@ class TypoEngineTest {
         assertFalse(TypoEngine.hasWordInProgress())
     }
 
+    // ---------- the other ending: a word boundary ----------
+
+    @Test
+    fun aSpaceAfterTheWordFiresTheRecord() {
+        // He typed the word and pressed space. The field word moves to a new empty word, so the
+        // delete-back-to-the-baseline path can never see it: the boundary has to deliver it.
+        pressWord("north")
+        val completed = TypoEngine.onWordBoundary(2, fieldWord())
+        assertNotNull("a space after the word must fire it", completed)
+        assertEquals("north", completed!!.word)
+        assertFalse(TypoEngine.hasWordInProgress())
+    }
+
+    @Test
+    fun theWordFromABoundaryIsTheRecordNotTheDecoy() {
+        val decoyText = pressWord("north")
+        val completed = TypoEngine.onWordBoundary(2, fieldWord())
+        assertNotNull(completed)
+        assertEquals("north", completed!!.word)
+        assertNotEquals(decoyText, completed!!.word)
+    }
+
+    @Test
+    fun aRecordCannotFireTwiceWhenBothEndingsAreHit() {
+        // Space first, then a delete back to the baseline: the boundary consumed the record, so
+        // the deletion has nothing left to deliver.
+        pressWord("north")
+        val fromBoundary = TypoEngine.onWordBoundary(2, fieldWord())
+        assertNotNull(fromBoundary)
+        field.setLength(0)
+        assertNull("the delete path must not fire the same record again", backspace(1))
+        assertFalse(TypoEngine.hasWordInProgress())
+    }
+
+    @Test
+    fun aWordAlreadyFiredByDeletingDoesNotFireOnALaterBoundary() {
+        pressWord("north")
+        val fromDelete = backspace(5)
+        assertNotNull(fromDelete)
+        assertEquals("north", fromDelete!!.word)
+        assertNull(
+            "the boundary must not fire a record the delete path already consumed",
+            TypoEngine.onWordBoundary(2, "")
+        )
+    }
+
+    @Test
+    fun aBoundaryOnAWordTheFieldNoLongerShowsDoesNotFire() {
+        pressWord("north")
+        field.setLength(0)
+        field.append("other")
+        assertNull(TypoEngine.onWordBoundary(2, fieldWord()))
+        assertFalse(TypoEngine.hasWordInProgress())
+    }
+
+    @Test
+    fun aShortWordDoesNotFireOnABoundary() {
+        press('a')
+        assertNull(TypoEngine.onWordBoundary(2, fieldWord()))
+        assertFalse(TypoEngine.hasWordInProgress())
+    }
+
+    @Test
+    fun aBoundaryAfterAPartialDeleteDeliversWhatIsLeft() {
+        // Two backspaces, then space: the deleted characters are not part of the word any more.
+        pressWord("north")
+        field.deleteCharAt(field.length - 1)
+        field.deleteCharAt(field.length - 1)
+        assertNull(TypoEngine.onDelete(2, 2, fieldWord()))
+        val completed = TypoEngine.onWordBoundary(2, fieldWord())
+        assertNotNull(completed)
+        assertEquals("nor", completed!!.word)
+    }
+
     // ---------- firing rules ----------
 
     @Test
