@@ -458,6 +458,18 @@ class CustomKeyboardService : InputMethodService() {
          */
         const val TYPO_ANGLE_JITTER = 0.5f
 
+        // Numbers page proportions, measured off the reference pad Amr sent (rail width = 1.0):
+        // a narrow operator rail, three equal digit columns, a narrower action column, and the
+        // bottom row's seven slots.
+        private const val NUM_RAIL_WEIGHT = 1.0f
+        private const val NUM_DIGIT_WEIGHT = 1.57f
+        private const val NUM_ACTION_WEIGHT = 1.06f
+        private const val NUM_BOTTOM_ABC_WEIGHT = 1.49f
+        private const val NUM_BOTTOM_COMMA_WEIGHT = 0.81f
+        private const val NUM_BOTTOM_SYMBOLS_WEIGHT = 1.08f
+        private const val NUM_BOTTOM_EQUALS_WEIGHT = 1.13f
+        private const val NUM_BOTTOM_DOT_WEIGHT = 0.67f
+
         fun formatCopiedTextPreview(text: String): String {
             val clean = text.replace(Regex("\\s+"), " ").trim()
             return if (clean.length <= CLIPBOARD_PREVIEW_CHARS) {
@@ -2757,6 +2769,15 @@ class CustomKeyboardService : InputMethodService() {
                     render()
                 })
 
+                panel.addView(buildOptionChipsRow(
+                    label = "Characters Left Correct",
+                    options = listOf("0" to "None", "1" to "1", "2" to "2", "3" to "3"),
+                    selectedKey = covertManager.typoCorrectPrefix.toString()
+                ) { newPrefix ->
+                    covertManager.typoCorrectPrefix = newPrefix.toIntOrNull() ?: 2
+                    render()
+                })
+
                 panel.addView(buildSubEffectToggleRow(
                     title = "Send to Inject API",
                     subtitle = "Post the corrected word to the webhook",
@@ -3767,151 +3788,146 @@ class CustomKeyboardService : InputMethodService() {
 
     // ---------- dedicated numbers page (matching Gboard screenshot) ----------
 
+    /**
+     * Numbers page, laid out like the reference pad Amr sent on 17 Dec 2026:
+     *
+     *     +  | 1  2  3  %
+     *     -  | 4  5  6  return
+     *     *  | 7  8  9  backspace
+     *     /  |
+     *     ABC   ,   !?#   0   =   .   (search)
+     *
+     * The four operators live in one rail as tall as the three number rows, stacked inside it with
+     * a hairline down its right edge, exactly as the reference shows. Column widths follow the
+     * reference: three digit columns, then a narrower action column.
+     *
+     * Only this page changes. Every other page and every magic effect keeps its own layout.
+     */
     private fun buildNumbersView(): View {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
-        // 1. Upper 3 rows block (Left math column + Right 3x3 numbers & actions)
+        val rowH = getRowHeightDp()
         val upperBlock = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp() * 3))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(rowH * 3))
         }
+        upperBlock.addView(buildMathOperatorRail())
 
-        // Left column: (+ - *) box spanning 2 rows + (/) key spanning 1 row
-        upperBlock.addView(buildMathOperatorColumn())
-
-        // Right 3-row layout
         val rightLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 6.75f)
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                NUM_DIGIT_WEIGHT * 3f + NUM_ACTION_WEIGHT
+            )
         }
 
         // Row 1: 1 2 3 %
         val r1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(rowH))
         }
-        r1.addView(makeNumberKey("1", weight = 1.8f) { commitLetter("1") })
-        r1.addView(makeNumberKey("2", weight = 1.8f) { commitLetter("2") })
-        r1.addView(makeNumberKey("3", weight = 1.8f) { commitLetter("3") })
-        r1.addView(makeNumberSpecialKey("%", weight = 1.35f) { commitSymbol("%") })
+        r1.addView(makeNumberKey("1", weight = NUM_DIGIT_WEIGHT) { commitLetter("1") })
+        r1.addView(makeNumberKey("2", weight = NUM_DIGIT_WEIGHT) { commitLetter("2") })
+        r1.addView(makeNumberKey("3", weight = NUM_DIGIT_WEIGHT) { commitLetter("3") })
+        r1.addView(makeNumberSpecialKey("%", weight = NUM_ACTION_WEIGHT) { commitSymbol("%") })
         rightLayout.addView(r1)
 
-        // Row 2: 4 5 6 \u2423
+        // Row 2: 4 5 6 return
         val r2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(rowH))
         }
-        r2.addView(makeNumberKey("4", weight = 1.8f) { commitLetter("4") })
-        r2.addView(makeNumberKey("5", weight = 1.8f) { commitLetter("5") })
-        r2.addView(makeNumberKey("6", weight = 1.8f) { commitLetter("6") })
-        r2.addView(makeNumberSpaceKey(weight = 1.35f))
+        r2.addView(makeNumberKey("4", weight = NUM_DIGIT_WEIGHT) { commitLetter("4") })
+        r2.addView(makeNumberKey("5", weight = NUM_DIGIT_WEIGHT) { commitLetter("5") })
+        r2.addView(makeNumberKey("6", weight = NUM_DIGIT_WEIGHT) { commitLetter("6") })
+        r2.addView(makeNumberGlyphKey(GlyphIconView.Glyph.RETURN, NUM_ACTION_WEIGHT) { handleEnter() })
         rightLayout.addView(r2)
 
-        // Row 3: 7 8 9 \u232b
+        // Row 3: 7 8 9 backspace
         val r3 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(rowH))
         }
-        r3.addView(makeNumberKey("7", weight = 1.8f) { commitLetter("7") })
-        r3.addView(makeNumberKey("8", weight = 1.8f) { commitLetter("8") })
-        r3.addView(makeNumberKey("9", weight = 1.8f) { commitLetter("9") })
-        r3.addView(makeBackspaceKey(weight = 1.35f))
+        r3.addView(makeNumberKey("7", weight = NUM_DIGIT_WEIGHT) { commitLetter("7") })
+        r3.addView(makeNumberKey("8", weight = NUM_DIGIT_WEIGHT) { commitLetter("8") })
+        r3.addView(makeNumberKey("9", weight = NUM_DIGIT_WEIGHT) { commitLetter("9") })
+        r3.addView(makeBackspaceKey(weight = NUM_ACTION_WEIGHT))
         rightLayout.addView(r3)
 
         upperBlock.addView(rightLayout)
         container.addView(upperBlock)
 
-        // 2. Row 4: ABC !?# 0 , . = \u21b5
+        // Bottom row: ABC , !?# 0 = . and the round search key, in the reference's order.
         val r4 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(rowH))
         }
-        r4.addView(makeSpecialKey("ABC", weight = 1.25f) { switchMode(Mode.LETTERS) })
+        r4.addView(makeSpecialKey("ABC", weight = NUM_BOTTOM_ABC_WEIGHT) { switchMode(Mode.LETTERS) })
+        r4.addView(makeSpecialKey(",", weight = NUM_BOTTOM_COMMA_WEIGHT) { commitPunctuationOrSpace(",") })
         val symbolToggleLabel = if (currentLang == Lang.AR) "!\u061f#" else "!?#"
-        r4.addView(makeSpecialKey(symbolToggleLabel, weight = 1.25f) { switchMode(Mode.SYMBOLS) })
-        // Amr (Dec 13 2026): the 0 and the comma swap places on this row. The wide slot keeps
-        // its width and now holds the comma; the 0 takes the narrow slot the comma had.
-        r4.addView(makeSpecialKey(",", weight = 1.8f) { commitPunctuationOrSpace(",") })
-        r4.addView(makeNumberKey("0", weight = 0.85f) { commitLetter("0") })
-        r4.addView(makeSpecialKey(".", weight = 0.85f) { commitPunctuationOrSpace(".") })
-        r4.addView(makeSpecialKey("=", weight = 0.85f) { commitSymbol("=") })
-        r4.addView(makeEnterKey(weight = 1.35f))
+        r4.addView(makeSpecialKey(symbolToggleLabel, weight = NUM_BOTTOM_SYMBOLS_WEIGHT) { switchMode(Mode.SYMBOLS) })
+        // The zero key is pinned to a digit key's measured width, so it matches 8 exactly on any
+        // screen; the other keys share what is left by weight and the row still spans the width.
+        val zeroKey = makeNumberKey("0", weight = NUM_DIGIT_WEIGHT) { commitLetter("0") }
+        r4.addView(zeroKey)
+        r4.addView(makeSpecialKey("=", weight = NUM_BOTTOM_EQUALS_WEIGHT) { commitSymbol("=") })
+        r4.addView(makeSpecialKey(".", weight = NUM_BOTTOM_DOT_WEIGHT) { commitPunctuationOrSpace(".") })
+        r4.addView(buildSearchKey())
+        matchWidthOf(zeroKey, r1)
 
         container.addView(r4)
-
         return container
     }
 
-    private fun buildMathOperatorColumn(): View {
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.25f)
-        }
-
-        // Top box spanning 2 rows
-        val topBox = FrameLayout(this).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp() * 2))
-            val resting = keyBackground(specialKeyColor(), KEY_RADIUS_DP)
-            background = resting
+    /**
+     * The operator rail: one key as tall as the three number rows, with + - * / stacked inside it
+     * and a hairline down its right edge, matching the reference pad.
+     */
+    private fun buildMathOperatorRail(): View {
+        val rail = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, NUM_RAIL_WEIGHT)
+            background = keyBackground(specialKeyColor(), SPECIAL_RADIUS_DP, showStroke = true)
         }
 
         val opsLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
-
-        listOf("+", "-", "*").forEach { op ->
+        listOf("+", "-", "*", "/").forEach { op ->
             val tv = TextView(this).apply {
                 text = op
                 gravity = Gravity.CENTER
                 setTextColor(textColor())
                 setTypeface(getKeyTypeface())
-                textSize = 21f
+                textSize = getSpecialKeyFontSize()
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-                applyKeyTouchBehavior(this, pressHighlightColor(), null, KEY_RADIUS_DP) {
+                applyKeyTouchBehavior(this, pressHighlightColor(), null, SPECIAL_RADIUS_DP) {
                     commitSymbol(op)
                 }
             }
             opsLayout.addView(tv)
         }
 
-        val scrollTrack = View(this).apply {
-            val trackBg = GradientDrawable().apply {
+        val hairline = View(this).apply {
+            background = GradientDrawable().apply {
                 setColor(if (isDarkMode()) Color.parseColor("#5A5D60") else Color.parseColor("#BDC1C6"))
-                cornerRadius = dp(2).toFloat()
+                cornerRadius = dp(1).toFloat()
             }
-            background = trackBg
-            val w = dp(2)
-            layoutParams = FrameLayout.LayoutParams(w, dp(34)).apply {
-                gravity = Gravity.CENTER_VERTICAL or Gravity.END
-                marginEnd = dp(3)
-            }
-        }
-
-        topBox.addView(opsLayout)
-        topBox.addView(scrollTrack)
-        col.addView(topBox)
-
-        // Bottom box (Row 3): '/' key
-        val divKey = TextView(this).apply {
-            text = "/"
-            gravity = Gravity.CENTER
-            setTextColor(textColor())
-            setTypeface(getKeyTypeface())
-            textSize = 21f
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(getRowHeightDp()))
-            val resting = keyBackground(specialKeyColor(), KEY_RADIUS_DP)
-            background = resting
-            applyKeyTouchBehavior(this, pressHighlightColor(), resting, KEY_RADIUS_DP) {
-                commitSymbol("/")
+            layoutParams = FrameLayout.LayoutParams(dp(1), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                gravity = Gravity.END
+                marginEnd = dp(4)
+                topMargin = dp(8)
+                bottomMargin = dp(8)
             }
         }
-        col.addView(divKey)
 
-        return col
+        rail.addView(opsLayout)
+        rail.addView(hairline)
+        return rail
     }
 
     private fun makeNumberKey(label: String, weight: Float, onClick: () -> Unit): TextView {
@@ -3943,25 +3959,75 @@ class CustomKeyboardService : InputMethodService() {
         }
     }
 
-    private fun makeNumberSpaceKey(weight: Float): View {
-        val radius = SPECIAL_RADIUS_DP
-        val resting = keyBackground(specialKeyColor(), radius, showStroke = true)
+    /** A key showing a drawn glyph (return, backspace, search) rather than a character. */
+    private fun makeNumberGlyphKey(glyph: GlyphIconView.Glyph, weight: Float, onClick: () -> Unit): View {
+        val resting = keyBackground(specialKeyColor(), SPECIAL_RADIUS_DP, showStroke = true)
         val container = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
             background = resting
         }
-        val iv = ImageView(this).apply {
-            setImageResource(R.drawable.ic_space_bar)
-            setColorFilter(textColor())
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            val iconSize = dp(20)
-            layoutParams = FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER)
-        }
-        container.addView(iv)
-        applyKeyTouchBehavior(container, pressHighlightColor(), resting, radius) {
-            commitPunctuationOrSpace(" ")
-        }
+        container.addView(GlyphIconView(this, glyph).apply {
+            iconColor = textColor()
+            layoutParams = FrameLayout.LayoutParams(dp(ICON_GLYPH_DP), dp(ICON_GLYPH_DP), Gravity.CENTER)
+        })
+        applyKeyTouchBehavior(container, pressHighlightColor(), resting, SPECIAL_RADIUS_DP) { onClick() }
         return container
+    }
+
+    /**
+     * Round search key at the end of the numbers page, in the accent colour, as in the reference.
+     * It performs the editor's search action, falling back to a hardware Enter when the field has
+     * no search action of its own.
+     */
+    private fun buildSearchKey(): View {
+        val rowH = getRowHeightDp()
+        // A true circle, inset like every other key so it sits in the same visual band.
+        val size = (rowH - KEY_INSET_V_DP * 2).coerceAtLeast(24)
+        val radius = size / 2
+        val resting = keyBackground(accentColor(), radius)
+        val container = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(rowH), ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        val circle = FrameLayout(this).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(size), dp(size), Gravity.CENTER)
+            background = resting
+        }
+        circle.addView(GlyphIconView(this, GlyphIconView.Glyph.SEARCH).apply {
+            iconColor = enterIconColor()
+            layoutParams = FrameLayout.LayoutParams(dp(ICON_GLYPH_DP), dp(ICON_GLYPH_DP), Gravity.CENTER)
+        })
+        applyKeyTouchBehavior(circle, pressHighlightColor(), resting, radius) { triggerSearchFromNumbersPage() }
+        container.addView(circle)
+        return container
+    }
+
+    private fun triggerSearchFromNumbersPage() {
+        val ic = currentInputConnection ?: return
+        val info = currentInputEditorInfo
+        val rawAction = info?.imeOptions?.and(EditorInfo.IME_MASK_ACTION) ?: EditorInfo.IME_ACTION_NONE
+        val action = when {
+            info?.actionId != null && info.actionId != 0 -> info.actionId
+            rawAction == EditorInfo.IME_ACTION_SEARCH || rawAction == EditorInfo.IME_ACTION_GO -> rawAction
+            else -> EditorInfo.IME_ACTION_SEARCH
+        }
+        val performed = ic.performEditorAction(action)
+        if (!performed) sendHardwareEnter(ic)
+    }
+
+    /**
+     * Pins [target] to the width of [reference]'s first child, and keeps it in step whenever that
+     * row is laid out again (rotation, resize, keyboard-height change).
+     */
+    private fun matchWidthOf(target: View, reference: ViewGroup) {
+        reference.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val w = reference.getChildAt(0)?.width ?: 0
+            val lp = target.layoutParams as? LinearLayout.LayoutParams
+            if (w > 0 && lp != null && lp.width != w) {
+                lp.width = w
+                lp.weight = 0f
+                target.layoutParams = lp
+            }
+        }
     }
 
     private fun spacer(weight: Float): View {
@@ -5372,9 +5438,9 @@ class CustomKeyboardService : InputMethodService() {
             driftX = driftX,
             driftY = driftY,
             isArabic = isArabic,
-            includeDigitRow = showNumberRow(),
             angleJitter = (kotlin.random.Random.nextFloat() - 0.5f) * TYPO_ANGLE_JITTER,
-            fieldWord = typoFieldWord()
+            fieldWord = typoFieldWord(),
+            correctPrefix = covertManager.typoCorrectPrefix
         )
         val shown = if (intended.isUpperCase() && decoy.isLetter()) decoy.uppercaseChar() else decoy
         return shown.toString()

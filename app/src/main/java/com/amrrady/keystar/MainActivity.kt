@@ -607,6 +607,7 @@ class MainActivity : AppCompatActivity() {
         val tvTypoStatusTitle = dialog.findViewById<TextView>(R.id.tvTypoStatusTitle)
         val layoutTypoDetails = dialog.findViewById<LinearLayout>(R.id.layoutTypoDetails)
         val rgTypoMinLength = dialog.findViewById<RadioGroup>(R.id.rgTypoMinLength)
+        val rgTypoCorrectPrefix = dialog.findViewById<RadioGroup>(R.id.rgTypoCorrectPrefix)
         val switchTypoSendInject = dialog.findViewById<MaterialSwitch>(R.id.switchTypoSendInject)
         val switchTypoLocalNotif = dialog.findViewById<MaterialSwitch>(R.id.switchTypoLocalNotif)
 
@@ -740,6 +741,14 @@ class MainActivity : AppCompatActivity() {
                     4 -> R.id.rbTypoMin4
                     5 -> R.id.rbTypoMin5
                     else -> R.id.rbTypoMin2
+                }
+            )
+            rgTypoCorrectPrefix.check(
+                when (covertManager.typoCorrectPrefix) {
+                    0 -> R.id.rbTypoPrefix0
+                    1 -> R.id.rbTypoPrefix1
+                    3 -> R.id.rbTypoPrefix3
+                    else -> R.id.rbTypoPrefix2
                 }
             )
 
@@ -1232,6 +1241,15 @@ class MainActivity : AppCompatActivity() {
                 R.id.rbTypoMin3 -> 3
                 R.id.rbTypoMin4 -> 4
                 R.id.rbTypoMin5 -> 5
+                else -> 2
+            }
+        }
+
+        rgTypoCorrectPrefix.setOnCheckedChangeListener { _, checkedId ->
+            covertManager.typoCorrectPrefix = when (checkedId) {
+                R.id.rbTypoPrefix0 -> 0
+                R.id.rbTypoPrefix1 -> 1
+                R.id.rbTypoPrefix3 -> 3
                 else -> 2
             }
         }

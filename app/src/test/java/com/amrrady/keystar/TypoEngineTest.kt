@@ -12,20 +12,23 @@ import org.junit.Test
 /**
  * Typo effect.
  *
- * Two things have to hold: the printed character is a physical neighbour of the key that was
- * really hit and never that key itself, and the word that gets delivered is the recorded word -
- * never the decoy text on screen, never a fragment of it, never a two-word answer from the
- * suggestion engine.
+ * Three things have to hold: the printed character is a physical neighbour of the key that was
+ * really hit (and always a letter, never a digit) except for the free prefix the performer
+ * chooses; the word that gets delivered is the recorded word, never the decoy text, never a
+ * fragment and never a two-token answer; and the trigger fires when the field word returns to the
+ * baseline it had before the spectator started typing, whatever was already on the line.
  */
 class TypoEngineTest {
 
     /** Stands in for the editor: what the field actually holds while the spectator types. */
     private val field = StringBuilder()
+    private var prefix = 0
 
     @Before
     fun setUp() {
         TypoEngine.reset()
         field.setLength(0)
+        prefix = 0
     }
 
     private fun fieldWord(): String {
@@ -35,7 +38,7 @@ class TypoEngineTest {
     }
 
     private fun press(ch: Char, dx: Float = 0.1f, dy: Float = 0.1f): Char {
-        val printed = TypoEngine.onKeyHit(ch, dx, dy, false, true, 0f, fieldWord())
+        val printed = TypoEngine.onKeyHit(ch, dx, dy, false, 0f, fieldWord(), prefix)
         field.append(printed)
         return printed
     }
@@ -55,16 +58,15 @@ class TypoEngineTest {
         return result
     }
 
-    private fun decoy(ch: Char, dx: Float, dy: Float, digits: Boolean = true): Char? =
-        TypoEngine.decoyFor(ch, dx, dy, isArabic = false, includeDigitRow = digits)
+    private fun decoy(ch: Char, dx: Float, dy: Float): Char? =
+        TypoEngine.decoyFor(ch, dx, dy, isArabic = false)
 
     // ---------- how the neighbour is picked ----------
 
     @Test
-    fun driftingUpRightOfTPrintsADigitToTheRight() {
-        val printed = decoy('t', 0.30f, -0.30f)
-        assertNotNull(printed)
-        assertTrue("up-right of t printed $printed", printed == '5' || printed == '6')
+    fun driftingUpRightOfTPrintsY() {
+        // The number row is out of the map now, so the key above-right of T is Y, never 6.
+        assertEquals('y', decoy('t', 0.30f, -0.30f))
     }
 
     @Test
@@ -83,13 +85,6 @@ class TypoEngineTest {
     }
 
     @Test
-    fun digitRowOnlyOffersDigitsWhenTheRowIsOnScreen() {
-        val printed = decoy('t', 0.30f, -0.30f, digits = false)
-        assertNotNull(printed)
-        assertTrue("up-right of t without a number row printed $printed", printed!!.isLetter())
-    }
-
-    @Test
     fun centreTapStillPrintsANeighbour() {
         val printed = decoy('t', 0f, 0f)
         assertNotNull(printed)
@@ -97,7 +92,8 @@ class TypoEngineTest {
     }
 
     @Test
-    fun printedCharacterIsNeverTheRecordedOne() {
+    fun decoyIsAlwaysALetterNeverADigit() {
+        // q used to give 1 and w give 2: a digit under the finger of someone typing a word.
         val drifts = listOf(
             0f to 0f, 0.4f to 0f, -0.4f to 0f, 0f to 0.4f, 0f to -0.4f,
             0.3f to 0.3f, -0.3f to -0.3f, 0.3f to -0.3f, -0.3f to 0.3f, 0.05f to 0.05f
@@ -106,23 +102,58 @@ class TypoEngineTest {
             for ((dx, dy) in drifts) {
                 val printed = decoy(ch, dx, dy)
                 assertNotNull("no neighbour for $ch at $dx/$dy", printed)
-                assertNotEquals("printed the recorded key for $ch at $dx/$dy", ch, printed)
+                assertTrue("$ch printed a non-letter $printed", printed!!.isLetter())
+                assertNotEquals("printed the recorded key for $ch", ch, printed)
             }
         }
     }
 
     @Test
-    fun symbolsAndNumpadDigitsArePrintedAsTyped() {
-        assertEquals('@', TypoEngine.onKeyHit('@', 0.2f, 0.2f, false, true))
-        assertEquals('5', TypoEngine.onKeyHit('5', 0.2f, 0.2f, false, true))
+    fun symbolsAndDigitsArePrintedAsTyped() {
+        assertEquals('@', TypoEngine.onKeyHit('@', 0.2f, 0.2f, false))
+        assertEquals('5', TypoEngine.onKeyHit('5', 0.2f, 0.2f, false))
         assertFalse(TypoEngine.hasWordInProgress())
+    }
+
+    // ---------- the free prefix ----------
+
+    @Test
+    fun theFirstCharactersPrintAsTypedAndTheDecoyStartsAfterThem() {
+        prefix = 2
+        val shown = pressWord("north")
+        assertEquals('n', shown[0])
+        assertEquals('o', shown[1])
+        assertNotEquals('r', shown[2])
+        assertNotEquals('t', shown[3])
+        // The record still holds the whole word, and it is what gets delivered.
+        val completed = backspace(5)
+        assertNotNull(completed)
+        assertEquals("north", completed!!.word)
+        assertEquals("north", TypoEngine.correct(completed))
+    }
+
+    @Test
+    fun aPrefixOfZeroDecoysEveryCharacter() {
+        prefix = 0
+        val shown = pressWord("north")
+        assertNotEquals('n', shown[0])
+        assertNotEquals("north", shown)
+    }
+
+    @Test
+    fun aPrefixLongerThanTheWordIsHarmless() {
+        prefix = 3
+        val shown = pressWord("ab")
+        assertEquals("ab", shown)
+        val completed = backspace(2)
+        assertNotNull(completed)
+        assertEquals("ab", completed!!.word)
     }
 
     // ---------- the delivered word is the record ----------
 
     @Test
     fun deliveredWordIsTheRecordedWordNotTheDecoys() {
-        // "north" typed blind: the field shows neighbours, the record holds the word.
         val shown = pressWord("north")
         assertNotEquals("north", shown)
         assertTrue(TypoEngine.hasWordInProgress())
@@ -132,7 +163,6 @@ class TypoEngineTest {
         assertEquals("north", completed!!.word)
         assertEquals(5, completed.touches.size)
 
-        // And the correction runs on the record, so the decoy text can never be the payload.
         val delivered = TypoEngine.correct(completed)
         assertEquals("north", delivered)
         assertFalse(delivered.equals(shown, ignoreCase = true))
@@ -141,25 +171,20 @@ class TypoEngineTest {
 
     @Test
     fun aTwoWordSplitIsNeverTheAnswer() {
-        // The reported failure: record "noeth" (a genuine one-key miss of "north") and the
-        // missed-space splitter offering "no eth" ahead of the real correction.
         assertEquals("north", TypoEngine.pickCorrection("noeth", listOf("no eth", "north")))
         assertNull(TypoEngine.pickCorrection("noeth", listOf("no eth")))
         assertFalse(TypoEngine.isPlausibleCorrection("noeth", "no eth"))
         assertTrue(TypoEngine.isPlausibleCorrection("noeth", "north"))
         assertFalse(TypoEngine.isPlausibleCorrection("noeth", "northeastern"))
         assertFalse(TypoEngine.isPlausibleCorrection("noeth", "no"))
-        // A word that is already right must never be swapped for a shorter word.
         assertFalse(TypoEngine.isPlausibleCorrection("north", "not"))
     }
 
     @Test
     fun deviceReproDecoyMkrfgNeverDeliversNoEth() {
         // Device repro, 15 Dec: he aimed at "north" typing blind and the field showed "mkrfg";
-        // the notification arrived carrying "no eth". "mkrfg" is the print of the taps
-        // n-o-e-t-h: his finger landed on E instead of R, which is the one-key miss this effect
-        // exists to fix, so the record was "noeth" and the missed-space splitter answered
-        // "no eth".
+        // the notification arrived carrying "no eth". The taps were n-o-e-t-h (E for R), so the
+        // record was "noeth" and the missed-space splitter answered "no eth".
         val drifts = listOf(
             0.3f to 0f,
             -0.3f to 0.3f,
@@ -175,19 +200,15 @@ class TypoEngineTest {
         assertNotNull(completed)
         assertEquals("noeth", completed!!.word)
 
-        // What gets delivered: never the decoy text, never a two-token fragment.
         val delivered = TypoEngine.correct(completed)
         assertNotEquals("mkrfg", delivered)
         assertNotEquals("no eth", delivered)
         assertFalse("a delivered word must never contain a space", delivered.contains(" "))
-
-        // And when the real correction is on offer, it wins over the split.
         assertEquals("north", TypoEngine.pickCorrection("noeth", listOf("no eth", "north")))
     }
 
     @Test
     fun anUnresolvableRecordIsDeliveredAsTypedAndNeverSplit() {
-        // When the correction has nothing better to offer, the record goes out exactly as typed.
         val completed = TypoEngine.CompletedWord("noeth", emptyList(), false, false)
         val delivered = TypoEngine.correct(completed)
         assertFalse("a delivered word must never contain a space", delivered.contains(" "))
@@ -206,12 +227,48 @@ class TypoEngineTest {
         assertFalse(TypoEngine.hasWordInProgress())
     }
 
+    // ---------- the baseline: text already on the line ----------
+
+    @Test
+    fun firesWhenTheFieldWordReturnsToTheBaselineOnTheSameLine() {
+        // He had "world" on the line, switched Typo on, the spectator typed straight after it
+        // with no separator, then deleted their word: the field word came back to "world".
+        field.append("world")
+        pressWord("north")
+        assertTrue(fieldWord().startsWith("world"))
+
+        val completed = backspace(5)
+        assertNotNull("the word must fire even though the field word is not empty", completed)
+        assertEquals("north", completed!!.word)
+        assertEquals("world", fieldWord())
+    }
+
+    @Test
+    fun firesWhenTheBaselineWasAnEmptyWord() {
+        val completed = run {
+            pressWord("north")
+            backspace(5)
+        }
+        assertNotNull(completed)
+        assertEquals("north", completed!!.word)
+    }
+
+    @Test
+    fun aFieldWordWithSomethingElseLeftInItDoesNotFire() {
+        field.append("world")
+        pressWord("north")
+        // Something else is still in the word after the deletions: not the spectator's word.
+        field.setLength(0)
+        field.append("worldx")
+        assertNull(backspace(1))
+        assertFalse(TypoEngine.hasWordInProgress())
+    }
+
     // ---------- drift between the record and the field ----------
 
     @Test
     fun aFieldThatNoLongerShowsOurPrintedWordDropsTheWord() {
         pressWord("north")
-        // The host app (or a tapped suggestion) rewrote the word behind our back.
         field.setLength(0)
         field.append("hello")
 
@@ -225,20 +282,12 @@ class TypoEngineTest {
         field.setLength(0)
         field.append("hello")
         pressWord("th")
-        // The record now covers only what was typed after the change, and it can never be
-        // delivered as if it were the whole word: deleting it leaves "hello" in the field.
-        assertNull(backspace(2))
-        assertFalse(TypoEngine.hasWordInProgress())
-    }
-
-    @Test
-    fun textInTheFieldWeNeverTypedBlocksTheDelivery() {
-        // The word we printed is gone, but the field still holds characters in that word - so
-        // the record is only part of what is on screen and must not be sent as a whole word.
-        field.append("x")
-        pressWord("north")
-        assertNull(backspace(5))
-        assertFalse(TypoEngine.hasWordInProgress())
+        // The record restarts at the change, so it covers only what was typed after it, and its
+        // baseline is the word that was there at that moment.
+        val completed = backspace(2)
+        assertNotNull(completed)
+        assertEquals("th", completed!!.word)
+        assertEquals("hello", fieldWord())
     }
 
     @Test
@@ -278,7 +327,6 @@ class TypoEngineTest {
 
     @Test
     fun deletingMoreThanTheWordStillFinishesIt() {
-        // Select-all, or a swipe that takes the whole field: one deletion, whole word.
         pressWord("word")
         val completed = TypoEngine.onDelete(12, 2, "")
         assertNotNull(completed)
@@ -297,7 +345,7 @@ class TypoEngineTest {
 
     @Test
     fun arabicLettersPickArabicNeighbours() {
-        val printed = TypoEngine.decoyFor('\u0628', 0.3f, 0.3f, isArabic = true, includeDigitRow = true)
+        val printed = TypoEngine.decoyFor('\u0628', 0.3f, 0.3f, isArabic = true)
         assertNotNull(printed)
         assertNotEquals('\u0628', printed)
         assertTrue(printed!!.isLetter())

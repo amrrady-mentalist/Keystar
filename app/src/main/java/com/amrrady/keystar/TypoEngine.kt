@@ -11,15 +11,23 @@ import kotlin.math.sin
  * The spectator is asked to type a word they are thinking of, without looking at the keyboard.
  * Every keystroke is recorded as the key their finger actually landed on, but the field is given
  * a physical neighbour of that key instead: a key one step away, picked by the direction the
- * touch drifted from the key's centre. Aiming at T and drifting up-right prints 5 or 6, drifting
- * down-right prints G. The spectator sees nonsense; the record holds the real word.
+ * touch drifted from the key's centre. The spectator sees nonsense; the record holds the word.
  *
- * Backspace removes the printed character and the recorded one in step. The backspace that
- * empties the printed word is the trigger: [correct] fixes the one or two keys that were
- * genuinely missed, and the caller dispatches the word through the normal delivery paths.
+ * The first few characters can be left alone (the performer's "correct first letters" setting),
+ * so a blind typist is not wrong from the very first key: those characters print as typed and the
+ * decoy starts after them.
+ *
+ * Decoys are always letters. The neighbouring-key map never reaches the number row, so a
+ * spectator typing a word never sees a digit appear under their finger.
+ *
+ * Backspace removes the printed character and the recorded one in step. The backspace that takes
+ * the field word back to where it stood before the spectator started typing is the trigger:
+ * [correct] fixes the one or two keys that were genuinely missed, and the caller dispatches the
+ * word through the normal delivery paths.
  *
  * Two invariants keep the delivered word honest:
- *  - The printed character is never the recorded one, so the field cannot leak the word.
+ *  - The field can never hold the whole word: every character past the free prefix is printed as
+ *    a different key, and the prefix is the performer's deliberate choice.
  *  - The record is only ever trusted while the field still shows the characters this object
  *    printed. Anything else that rewrites the word - a tapped suggestion, the host app's own
  *    autocorrect, a replaced field - invalidates the record, and the effect stays silent rather
@@ -61,6 +69,8 @@ object TypoEngine {
     private val recordedTouches = ArrayList<SpatialDecoder.TouchPoint>()
     /** How many of [printed]'s characters have been deleted from the field but not yet settled. */
     private var deletedChars = 0
+    /** The word before the cursor when this word started, i.e. the text that was already there. */
+    private var baselineWord = ""
     private var sessionIsArabic = false
     private var sessionCapitalised = false
 
@@ -73,6 +83,7 @@ object TypoEngine {
         printed.setLength(0)
         recordedTouches.clear()
         deletedChars = 0
+        baselineWord = ""
         sessionIsArabic = false
         sessionCapitalised = false
     }
@@ -93,27 +104,19 @@ object TypoEngine {
     }
 
     /**
-     * Keys of the active layout, with centres in key-grid units: column on x, row on y, and the
-     * optional number row one row above the letters at y = -1.
+     * Letters of the active layout, with centres in key-grid units: column on x, row on y.
+     *
+     * The number row is deliberately not part of this map. A decoy has to be a key the spectator
+     * could plausibly have hit while typing a word, and "q gives 1" reads as a broken keyboard
+     * rather than a slip of the finger.
      */
-    private fun layoutPositions(isArabic: Boolean, includeDigitRow: Boolean): List<KeyPos> {
-        val out = ArrayList<KeyPos>(48)
+    private fun layoutPositions(isArabic: Boolean): List<KeyPos> {
+        val out = ArrayList<KeyPos>(32)
         if (isArabic) {
-            if (includeDigitRow) {
-                // Ten digits spread over the eleven-column Arabic letter grid.
-                KeyboardLayoutData.arabicNumberRow.forEachIndexed { i, d ->
-                    out.add(KeyPos(d[0], 1.1f * i + 0.05f, -1f))
-                }
-            }
             KeyboardLayoutData.arabicRows.forEachIndexed { row, keys ->
                 keys.forEachIndexed { col, k -> out.add(KeyPos(k[0], col.toFloat(), row.toFloat())) }
             }
         } else {
-            if (includeDigitRow) {
-                KeyboardLayoutData.numberRow.forEachIndexed { i, d ->
-                    out.add(KeyPos(d[0], i.toFloat(), -1f))
-                }
-            }
             KeyboardLayoutData.englishRows.forEachIndexed { row, keys ->
                 val offset = when (row) {
                     0 -> 0f
@@ -130,19 +133,18 @@ object TypoEngine {
      * The neighbour to print for a touch that landed on [intended] and drifted by
      * ([driftX], [driftY]) from that key's centre, in key-grid units.
      *
-     * Returns null when the character has no key in this layout (a symbol, or a digit typed from
-     * the number pad), in which case nothing is recorded and the character is printed as typed.
+     * Returns null when the character has no letter key in this layout (a symbol, or a digit typed
+     * from the number pad), in which case nothing is recorded and the character prints as typed.
      */
     fun decoyFor(
         intended: Char,
         driftX: Float,
         driftY: Float,
         isArabic: Boolean,
-        includeDigitRow: Boolean,
         angleJitter: Float = 0f
     ): Char? {
         val base = intended.lowercaseChar()
-        val positions = layoutPositions(isArabic, includeDigitRow)
+        val positions = layoutPositions(isArabic)
         val origin = positions.firstOrNull { it.ch == base } ?: return null
 
         val hasDirection = hypot(driftX, driftY) >= DIRECTION_THRESHOLD
@@ -185,22 +187,25 @@ object TypoEngine {
     }
 
     /**
-     * Records the key the spectator actually hit and returns the character to print instead.
+     * Records the key the spectator actually hit and returns the character to print.
      *
      * [fieldWord] is the word in the editor immediately before the cursor, before this keystroke
      * is committed. If the field no longer ends with the characters this object printed, the word
      * on screen is no longer the one being recorded - a suggestion was tapped, the host app
      * autocorrected it, or the field was replaced - so the old record is dropped and this
      * keystroke starts a fresh one. A record that does not match the screen is never delivered.
+     *
+     * [correctPrefix] characters at the start of the word print as typed, so a blind typist gets
+     * the opening of the word right; the decoy starts after them.
      */
     fun onKeyHit(
         intended: Char,
         driftX: Float,
         driftY: Float,
         isArabic: Boolean,
-        includeDigitRow: Boolean,
         angleJitter: Float = 0f,
-        fieldWord: String = ""
+        fieldWord: String = "",
+        correctPrefix: Int = 0
     ): Char {
         // Only letters take part: a digit or a symbol is not part of a word being typed blind,
         // so it is printed as typed and never recorded.
@@ -208,15 +213,22 @@ object TypoEngine {
         settlePendingDeletions()
         if (recorded.isNotEmpty() && !fieldStillShowsPrinted(fieldWord)) reset()
 
-        val positions = layoutPositions(isArabic, includeDigitRow)
+        val positions = layoutPositions(isArabic)
         val base = intended.lowercaseChar()
         val origin = positions.firstOrNull { it.ch == base } ?: return intended
-        val decoy = decoyFor(intended, driftX, driftY, isArabic, includeDigitRow, angleJitter) ?: return intended
 
         if (recorded.isEmpty()) {
+            baselineWord = fieldWord
             sessionIsArabic = isArabic
             sessionCapitalised = intended.isUpperCase()
         }
+
+        val decoy = if (recorded.length < correctPrefix.coerceAtLeast(0)) {
+            base
+        } else {
+            decoyFor(intended, driftX, driftY, isArabic, angleJitter) ?: return intended
+        }
+
         recorded.append(base)
         printed.append(decoy)
         recordedTouches.add(
@@ -230,10 +242,10 @@ object TypoEngine {
      * word left before the cursor once the deletion landed.
      *
      * Returns the finished word only when the characters deleted were the ones this object
-     * printed, the printed word is now completely gone from the field, and at least [minLength]
-     * characters had been recorded. Anything else - a deletion that did not touch our printed
-     * characters, a field holding text we never typed, a word too short to be worth dispatching -
-     * returns null, and a field that disagrees with the record drops the record.
+     * printed, the field word is back to exactly what stood there before the spectator started
+     * typing, and at least [minLength] characters had been recorded. Anything else - a deletion
+     * that did not touch our printed characters, text we never typed still in the word, a word too
+     * short to be worth dispatching - returns null, and a field that disagrees drops the record.
      */
     fun onDelete(count: Int, minLength: Int, fieldWordAfterDelete: String = ""): CompletedWord? {
         if (count <= 0 || recorded.isEmpty()) return null
@@ -252,14 +264,17 @@ object TypoEngine {
         deletedChars += pop
         if (deletedChars < recorded.length) return null
 
-        // Every character we printed is gone. The word only counts as finished if the field has
-        // nothing else in it either, so a fragment can never be delivered.
         val word = recorded.toString()
         val touches = recordedTouches.toList()
         val isArabic = sessionIsArabic
         val capitalised = sessionCapitalised
+        val baseline = baselineWord
         reset()
-        if (fieldWordAfterDelete.isNotEmpty()) return null
+
+        // The spectator's own text is gone only when the field word is back to the baseline it
+        // had before they started typing. Comparing against the baseline rather than against an
+        // empty word is what makes this work when the line already carried text.
+        if (!fieldWordAfterDelete.equals(baseline, ignoreCase = true)) return null
         return if (word.length >= minLength) CompletedWord(word, touches, isArabic, capitalised) else null
     }
 

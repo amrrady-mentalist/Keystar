@@ -306,6 +306,14 @@ class CovertManager private constructor(private val context: Context) {
             prefs.edit().putInt("key_typo_min_length", value.coerceIn(2, 5)).apply()
         }
 
+    // How many characters at the start of the word print as typed, so a blind typist is not
+    // wrong from the first key. The decoy starts after them.
+    var typoCorrectPrefix: Int
+        get() = prefs.getInt("key_typo_correct_prefix", 2).coerceIn(0, 3)
+        set(value) {
+            prefs.edit().putInt("key_typo_correct_prefix", value.coerceIn(0, 3)).apply()
+        }
+
     var typoSendToInject: Boolean
         get() = prefs.getBoolean("key_typo_send_inject", true)
         set(value) {

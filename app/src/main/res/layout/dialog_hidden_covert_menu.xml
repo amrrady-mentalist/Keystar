@@ -545,6 +545,50 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="10dp"
+                            android:text="Characters left correct (printed as typed):"
+                            android:textStyle="bold"
+                            android:textSize="13sp" />
+
+                        <RadioGroup
+                            android:id="@+id/rgTypoCorrectPrefix"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="horizontal">
+
+                            <RadioButton
+                                android:id="@+id/rbTypoPrefix0"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="0"
+                                android:textSize="13sp" />
+
+                            <RadioButton
+                                android:id="@+id/rbTypoPrefix1"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="1"
+                                android:textSize="13sp" />
+
+                            <RadioButton
+                                android:id="@+id/rbTypoPrefix2"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="2"
+                                android:textSize="13sp" />
+
+                            <RadioButton
+                                android:id="@+id/rbTypoPrefix3"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="3"
+                                android:textSize="13sp" />
+                        </RadioGroup>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
                             android:text="Delivery Destinations:"
                             android:textSize="12sp"
                             android:textStyle="bold"
