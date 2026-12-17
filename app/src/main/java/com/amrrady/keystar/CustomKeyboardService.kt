@@ -3861,23 +3861,32 @@ class CustomKeyboardService : InputMethodService() {
         upperBlock.addView(rightLayout)
         container.addView(upperBlock)
 
-        // Bottom row: ABC , !?# 0 = . and the round search key, in the reference's order.
+        // Bottom row: ABC , !?# 0 = . and the round search key. The left group ends where the
+        // rail plus the first digit column ends and the zero takes the second digit column, so it
+        // lines up with 2 5 8; the equals, the full stop and the search key fill the rest.
         val r4 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(rowH))
         }
-        r4.addView(makeSpecialKey("ABC", weight = NUM_BOTTOM_ABC_WEIGHT) { switchMode(Mode.LETTERS) })
-        r4.addView(makeSpecialKey(",", weight = NUM_BOTTOM_COMMA_WEIGHT) { commitPunctuationOrSpace(",") })
+        val bottomLeft = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                NUM_RAIL_WEIGHT + NUM_DIGIT_WEIGHT
+            )
+        }
+        bottomLeft.addView(makeSpecialKey("ABC", weight = NUM_BOTTOM_ABC_WEIGHT) { switchMode(Mode.LETTERS) })
+        bottomLeft.addView(makeSpecialKey(",", weight = NUM_BOTTOM_COMMA_WEIGHT) { commitPunctuationOrSpace(",") })
         val symbolToggleLabel = if (currentLang == Lang.AR) "!\u061f#" else "!?#"
-        r4.addView(makeSpecialKey(symbolToggleLabel, weight = NUM_BOTTOM_SYMBOLS_WEIGHT) { switchMode(Mode.SYMBOLS) })
-        // The zero key is pinned to a digit key's measured width, so it matches 8 exactly on any
-        // screen; the other keys share what is left by weight and the row still spans the width.
+        bottomLeft.addView(makeSpecialKey(symbolToggleLabel, weight = NUM_BOTTOM_SYMBOLS_WEIGHT) { switchMode(Mode.SYMBOLS) })
+        r4.addView(bottomLeft)
         val zeroKey = makeNumberKey("0", weight = NUM_DIGIT_WEIGHT) { commitLetter("0") }
         r4.addView(zeroKey)
         r4.addView(makeSpecialKey("=", weight = NUM_BOTTOM_EQUALS_WEIGHT) { commitSymbol("=") })
         r4.addView(makeSpecialKey(".", weight = NUM_BOTTOM_DOT_WEIGHT) { commitPunctuationOrSpace(".") })
         r4.addView(buildSearchKey())
-        matchWidthOf(zeroKey, r1)
+        alignBottomRowToGrid(bottomLeft, zeroKey, upperBlock, r1)
 
         container.addView(r4)
         return container
@@ -4015,17 +4024,33 @@ class CustomKeyboardService : InputMethodService() {
     }
 
     /**
-     * Pins [target] to the width of [reference]'s first child, and keeps it in step whenever that
-     * row is laid out again (rotation, resize, keyboard-height change).
+     * Lines the bottom row up with the grid above it: the left group ends where the rail plus the
+     * first digit column ends, and the zero key takes the second digit column exactly. It runs
+     * again on every layout of the upper block, so a width change or a keyboard-height change
+     * stays aligned.
      */
-    private fun matchWidthOf(target: View, reference: ViewGroup) {
-        reference.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val w = reference.getChildAt(0)?.width ?: 0
-            val lp = target.layoutParams as? LinearLayout.LayoutParams
-            if (w > 0 && lp != null && lp.width != w) {
-                lp.width = w
-                lp.weight = 0f
-                target.layoutParams = lp
+    private fun alignBottomRowToGrid(
+        leftGroup: View,
+        zeroKey: View,
+        upperBlock: ViewGroup,
+        digitRow: ViewGroup
+    ) {
+        upperBlock.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            val railW = upperBlock.getChildAt(0)?.width ?: 0
+            val digitW = digitRow.getChildAt(0)?.width ?: 0
+            if (railW > 0 && digitW > 0) {
+                val leftLp = leftGroup.layoutParams as? LinearLayout.LayoutParams
+                if (leftLp != null && leftLp.width != railW + digitW) {
+                    leftLp.width = railW + digitW
+                    leftLp.weight = 0f
+                    leftGroup.layoutParams = leftLp
+                }
+                val zeroLp = zeroKey.layoutParams as? LinearLayout.LayoutParams
+                if (zeroLp != null && zeroLp.width != digitW) {
+                    zeroLp.width = digitW
+                    zeroLp.weight = 0f
+                    zeroKey.layoutParams = zeroLp
+                }
             }
         }
     }
