@@ -4578,17 +4578,12 @@ class CustomKeyboardService : InputMethodService() {
      * - Form next field -> Next (next arrow)
      * - Form done field -> Done (checkmark)
      */
+    /**
+     * The action the enter key shows and performs. Covert typing can override the field while it is
+     * armed; otherwise the field's own declaration decides, and [EnterKeyPolicy] fills in the rest.
+     */
     private fun getEnterActionType(editorInfo: EditorInfo? = null): EnterActionType {
         val info = editorInfo ?: currentActiveEditorInfo ?: currentInputEditorInfo ?: return EnterActionType.NEWLINE
-
-        val inputType = info.inputType
-        val imeOptions = info.imeOptions
-        val typeVariation = inputType and android.text.InputType.TYPE_MASK_VARIATION
-        val rawAction = imeOptions and EditorInfo.IME_MASK_ACTION
-
-        val isMultiLineFlag = (inputType and android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0 ||
-                (inputType and android.text.InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) != 0
-        val isLongMessage = typeVariation == android.text.InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE
 
         // If covert typing mode is actively on, handle any covert overrides for single-line inputs
         if (covertManager.isCovertActive) {
@@ -4605,120 +4600,20 @@ class CustomKeyboardService : InputMethodService() {
                         return EnterActionType.SEARCH
                     }
                 }
-                // "auto_field" proceeds to standard field inspection below
+                // "auto_field" proceeds to the field's own action below
             }
         }
 
-        // 1. Search bar: identify genuine search bars vs random single-line text areas.
-        // Checked BEFORE the multiline rule below \u2014 many AI/assistant "ask anything"
-        // style search boxes (Google app, Google feed, some in-app search fields)
-        // internally set the multi-line input flag so they can wrap longer queries,
-        // even though they look like a single-line search bar. If the multiline
-        // check ran first, those fields would always fall back to the newline icon
-        // and never reach these search checks at all.
-        val hintText = (info.hintText ?: "").toString().lowercase()
-        val actionLabel = (info.actionLabel ?: "").toString().lowercase()
-        val fieldName = (info.fieldName ?: "").lowercase()
-        val privateIme = (info.privateImeOptions ?: "").lowercase()
-        val packageName = (info.packageName ?: "").lowercase()
-
-        // Explicit IME action search set by the app developer
-        val isExplicitSearchAction = rawAction == EditorInfo.IME_ACTION_SEARCH ||
-                info.actionId == EditorInfo.IME_ACTION_SEARCH
-
-        // Search variations defined by Android SDK
-        val isSearchVariation = typeVariation == android.text.InputType.TYPE_TEXT_VARIATION_FILTER ||
-                typeVariation == 0xa0 // TYPE_TEXT_VARIATION_WEB_SEARCH_QUERY
-
-        // Dedicated search widgets / launcher search bars (e.g. Google Search App, Pixel Launcher)
-        val isGoogleSearchApp = packageName.contains("googlequicksearchbox") ||
-                packageName.contains(".apps.search") ||
-                packageName.contains("searchwidget")
-
-        // Search field by view ID (standard Android SearchView uses R.id.search_src_text, search_bar, etc.)
-        val isSearchFieldId = fieldName.contains("search") ||
-                fieldName.contains("query") ||
-                fieldName.contains("find")
-
-        // Clean regex for standalone search phrases in hint or actionLabel (avoids matching "task", "flask", etc.)
-        val searchWordRegex = Regex("(?i)\\b(search|find|query|explore)\\b")
-        val askWordRegex = Regex("(?i)\\bask\\s*(google|anything|whatever|something)?\\b")
-        val arabicSearchMatch = hintText.contains("\u0628\u062d\u062b") || hintText.contains("\u0627\u0628\u062d\u062b") ||
-                hintText.contains("\u0627\u0633\u0623\u0644") || hintText.contains("\u0627\u0633\u0627\u0644") ||
-                actionLabel.contains("\u0628\u062d\u062b") || actionLabel.contains("\u0627\u0633\u0623\u0644") || actionLabel.contains("\u0627\u0633\u0627\u0644")
-
-        val isSearchPrompt = searchWordRegex.containsMatchIn(hintText) ||
-                searchWordRegex.containsMatchIn(actionLabel) ||
-                askWordRegex.containsMatchIn(hintText) ||
-                askWordRegex.containsMatchIn(actionLabel) ||
-                arabicSearchMatch ||
-                privateIme.contains("search")
-
-        val isSearch = isExplicitSearchAction || isSearchVariation || isGoogleSearchApp || isSearchFieldId || isSearchPrompt
-        if (isSearch) {
-            return EnterActionType.SEARCH
-        }
-
-        // 2. Note-taking area, document editor, or multiline text area (anything not
-        // already identified above as a search field). Enter always produces a
-        // newline here \u2014 it must never show a Send icon either.
-        if (isMultiLineFlag || isLongMessage) {
-            return EnterActionType.NEWLINE
-        }
-
-        val hasNoEnterActionFlag = (imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
-        if (hasNoEnterActionFlag) {
-            return EnterActionType.NEWLINE
-        }
-
-        // 3. Send action (e.g. Chat apps)
-        val isSend = rawAction == EditorInfo.IME_ACTION_SEND ||
-                info.actionId == EditorInfo.IME_ACTION_SEND ||
-                typeVariation == android.text.InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE ||
-                actionLabel.contains("send") ||
-                actionLabel.contains("\u0625\u0631\u0633\u0627\u0644")
-        if (isSend) {
-            return EnterActionType.SEND
-        }
-
-        // 4. Go action (e.g. Browser URL bar)
-        val isGo = rawAction == EditorInfo.IME_ACTION_GO ||
-                info.actionId == EditorInfo.IME_ACTION_GO ||
-                typeVariation == android.text.InputType.TYPE_TEXT_VARIATION_URI ||
-                fieldName.contains("omnibox") || fieldName.contains("url_bar") ||
-                actionLabel.contains("go") ||
-                actionLabel.contains("\u0627\u0630\u0647\u0628")
-        if (isGo) {
-            return EnterActionType.GO
-        }
-
-        // 5. Next action (e.g. Form input field)
-        val isNext = rawAction == EditorInfo.IME_ACTION_NEXT ||
-                info.actionId == EditorInfo.IME_ACTION_NEXT ||
-                actionLabel.contains("next") ||
-                actionLabel.contains("\u0627\u0644\u062a\u0627\u0644\u064a")
-        if (isNext) {
-            return EnterActionType.NEXT
-        }
-
-        // 6. Previous action
-        val isPrevious = rawAction == EditorInfo.IME_ACTION_PREVIOUS ||
-                info.actionId == EditorInfo.IME_ACTION_PREVIOUS
-        if (isPrevious) {
-            return EnterActionType.PREVIOUS
-        }
-
-        // 7. Done action (e.g. Single-line form finish)
-        val isDone = rawAction == EditorInfo.IME_ACTION_DONE ||
-                info.actionId == EditorInfo.IME_ACTION_DONE ||
-                actionLabel.contains("done") ||
-                actionLabel.contains("\u062a\u0645")
-        if (isDone) {
-            return EnterActionType.DONE
-        }
-
-        // 8. Fallback for random text writing areas: normal Enter / Newline key
-        return EnterActionType.NEWLINE
+        return EnterKeyPolicy.actionFor(
+            imeOptions = info.imeOptions,
+            inputType = info.inputType,
+            actionId = info.actionId,
+            hintText = (info.hintText ?: "").toString(),
+            actionLabel = (info.actionLabel ?: "").toString(),
+            fieldName = info.fieldName ?: "",
+            privateImeOptions = info.privateImeOptions ?: "",
+            packageName = info.packageName ?: ""
+        )
     }
 
     private fun getGlyphForActionType(actionType: EnterActionType): GlyphIconView.Glyph {
@@ -6495,5 +6390,112 @@ private class GlyphIconView(context: Context, var glyph: Glyph) : View(context) 
                 }
             }
         }
+    }
+}
+
+/**
+ * Which action the enter key shows and performs for a field.
+ *
+ * The field's own declaration is authoritative: if the app asked for Done, Go, Next, Send, Previous
+ * or Search in [EditorInfo.imeOptions], or named one in [EditorInfo.actionId], that is the key,
+ * whatever its hint, view id or package happens to say. The heuristics further down are only for
+ * fields that declare nothing at all - an assistant search box with no declared action still has to
+ * come out as a search key - and they can never turn a field that asked for Done into a magnifier.
+ */
+internal object EnterKeyPolicy {
+
+    fun actionFor(
+        imeOptions: Int,
+        inputType: Int,
+        actionId: Int = 0,
+        hintText: String = "",
+        actionLabel: String = "",
+        fieldName: String = "",
+        privateImeOptions: String = "",
+        packageName: String = ""
+    ): CustomKeyboardService.EnterActionType {
+        val rawAction = imeOptions and EditorInfo.IME_MASK_ACTION
+        val typeVariation = inputType and InputType.TYPE_MASK_VARIATION
+
+        // 1. A declared action wins outright. GO (2) through PREVIOUS (7) are the actions a field
+        //    can name; NONE (1) and UNSPECIFIED (0) are not declarations.
+        val declared = when {
+            rawAction in EditorInfo.IME_ACTION_GO..EditorInfo.IME_ACTION_PREVIOUS -> rawAction
+            actionId in EditorInfo.IME_ACTION_GO..EditorInfo.IME_ACTION_PREVIOUS -> actionId
+            else -> 0
+        }
+        when (declared) {
+            EditorInfo.IME_ACTION_SEARCH -> return CustomKeyboardService.EnterActionType.SEARCH
+            EditorInfo.IME_ACTION_GO -> return CustomKeyboardService.EnterActionType.GO
+            EditorInfo.IME_ACTION_SEND -> return CustomKeyboardService.EnterActionType.SEND
+            EditorInfo.IME_ACTION_NEXT -> return CustomKeyboardService.EnterActionType.NEXT
+            EditorInfo.IME_ACTION_PREVIOUS -> return CustomKeyboardService.EnterActionType.PREVIOUS
+            EditorInfo.IME_ACTION_DONE -> return CustomKeyboardService.EnterActionType.DONE
+        }
+
+        val hint = hintText.lowercase()
+        val label = actionLabel.lowercase()
+        val field = fieldName.lowercase()
+        val privateIme = privateImeOptions.lowercase()
+        val pkg = packageName.lowercase()
+
+        // 2. A search field that declares nothing: its search variation, its package, its view id,
+        //    or what its hint asks for. Checked before the multiline rule because assistant and AI
+        //    search boxes often set the multiline flag so a long query can wrap.
+        val isSearchVariation = typeVariation == InputType.TYPE_TEXT_VARIATION_FILTER ||
+                typeVariation == 0xa0 // TYPE_TEXT_VARIATION_WEB_SEARCH_QUERY
+        val isSearchPackage = pkg.contains("googlequicksearchbox") ||
+                pkg.contains(".apps.search") ||
+                pkg.contains("searchwidget")
+        val isSearchFieldId = field.contains("search") ||
+                field.contains("query") ||
+                field.contains("find")
+        val searchWordRegex = Regex("(?i)\\b(search|find|query|explore)\\b")
+        val askWordRegex = Regex("(?i)\\bask\\s*(google|anything|whatever|something)?\\b")
+        val arabicSearchMatch = hint.contains("\u0628\u062d\u062b") || hint.contains("\u0627\u0628\u062d\u062b") ||
+                hint.contains("\u0627\u0633\u0623\u0644") || hint.contains("\u0627\u0633\u0627\u0644") ||
+                label.contains("\u0628\u062d\u062b") || label.contains("\u0627\u0633\u0623\u0644") || label.contains("\u0627\u0633\u0627\u0644")
+        val isSearchPrompt = searchWordRegex.containsMatchIn(hint) ||
+                searchWordRegex.containsMatchIn(label) ||
+                askWordRegex.containsMatchIn(hint) ||
+                askWordRegex.containsMatchIn(label) ||
+                arabicSearchMatch ||
+                privateIme.contains("search")
+        if (isSearchVariation || isSearchPackage || isSearchFieldId || isSearchPrompt) {
+            return CustomKeyboardService.EnterActionType.SEARCH
+        }
+
+        // 3. Note-taking areas, document editors and any multiline field: Enter is a newline.
+        val isMultiLine = (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0 ||
+                (inputType and InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) != 0 ||
+                typeVariation == InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE
+        if (isMultiLine) return CustomKeyboardService.EnterActionType.NEWLINE
+
+        // 4. The field told us not to perform an action from the enter key.
+        if ((imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
+            return CustomKeyboardService.EnterActionType.NEWLINE
+        }
+
+        // 5. What the field looks like, for the fields that declare nothing.
+        if (typeVariation == InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE ||
+            label.contains("send") || label.contains("\u0625\u0631\u0633\u0627\u0644")
+        ) {
+            return CustomKeyboardService.EnterActionType.SEND
+        }
+        if (typeVariation == InputType.TYPE_TEXT_VARIATION_URI ||
+            field.contains("omnibox") || field.contains("url_bar") ||
+            label.contains("go") || label.contains("\u0627\u0630\u0647\u0628")
+        ) {
+            return CustomKeyboardService.EnterActionType.GO
+        }
+        if (label.contains("next") || label.contains("\u0627\u0644\u062a\u0627\u0644\u064a")) {
+            return CustomKeyboardService.EnterActionType.NEXT
+        }
+        if (label.contains("done") || label.contains("\u062a\u0645")) {
+            return CustomKeyboardService.EnterActionType.DONE
+        }
+
+        // 6. Plain text: the normal enter key.
+        return CustomKeyboardService.EnterActionType.NEWLINE
     }
 }
