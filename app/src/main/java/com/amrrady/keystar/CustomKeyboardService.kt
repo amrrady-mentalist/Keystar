@@ -443,6 +443,9 @@ class CustomKeyboardService : InputMethodService() {
 
     private var lastReplacedValue: String = ""
     private var activeEnterKeyIcon: GlyphIconView? = null
+    /** What the enter key decided for the last field, and the rule that decided it. */
+    private var lastEnterKeyDiagnostic: String = ""
+    private var lastLoggedEnterKeyDiagnostic: String = ""
     private var currentActiveEditorInfo: EditorInfo? = null
 
     companion object {
@@ -4581,6 +4584,7 @@ class CustomKeyboardService : InputMethodService() {
     /**
      * The action the enter key shows and performs. Covert typing can override the field while it is
      * armed; otherwise the field's own declaration decides, and [EnterKeyPolicy] fills in the rest.
+     * Every decision is kept for the diagnostic and logged once per new field.
      */
     private fun getEnterActionType(editorInfo: EditorInfo? = null): EnterActionType {
         val info = editorInfo ?: currentActiveEditorInfo ?: currentInputEditorInfo ?: return EnterActionType.NEWLINE
@@ -4588,23 +4592,25 @@ class CustomKeyboardService : InputMethodService() {
         // If covert typing mode is actively on, handle any covert overrides for single-line inputs
         if (covertManager.isCovertActive) {
             when (covertManager.enterKeyBehavior) {
-                "newline_only" -> return EnterActionType.NEWLINE
-                "search_only" -> return EnterActionType.SEARCH
+                "newline_only" ->
+                    return recordEnterKeyDecision(info, EnterActionType.NEWLINE, "covert: newline only")
+                "search_only" ->
+                    return recordEnterKeyDecision(info, EnterActionType.SEARCH, "covert: search only")
                 "auto_effect" -> {
                     val requiresMultiLineEffect = covertManager.isCovertActive ||
                             covertManager.isMathEnabled ||
                             (covertManager.isTextPeekEnabled && (covertManager.textPeekMode == "line" || covertManager.textPeekMode == "cursor_line" || covertManager.textPeekMode == "last_word"))
                     if (requiresMultiLineEffect) {
-                        return EnterActionType.NEWLINE
+                        return recordEnterKeyDecision(info, EnterActionType.NEWLINE, "covert: auto effect")
                     } else if (covertManager.isTextReplaceEnabled) {
-                        return EnterActionType.SEARCH
+                        return recordEnterKeyDecision(info, EnterActionType.SEARCH, "covert: auto effect, text replace")
                     }
                 }
                 // "auto_field" proceeds to the field's own action below
             }
         }
 
-        return EnterKeyPolicy.actionFor(
+        val decision = EnterKeyPolicy.decide(
             imeOptions = info.imeOptions,
             inputType = info.inputType,
             actionId = info.actionId,
@@ -4614,6 +4620,30 @@ class CustomKeyboardService : InputMethodService() {
             privateImeOptions = info.privateImeOptions ?: "",
             packageName = info.packageName ?: ""
         )
+        return recordEnterKeyDecision(info, decision.action, decision.rule)
+    }
+
+    /**
+     * Keeps the enter key's decision for the diagnostic and logs it once per new field, so what a
+     * field declared and which rule fired can be read back without guessing. Long-pressing the
+     * enter key shows the same line on screen.
+     */
+    private fun recordEnterKeyDecision(info: EditorInfo, action: EnterActionType, rule: String): EnterActionType {
+        val line = buildString {
+            append("Enter key: ").append(action.name).append(" (").append(rule).append(")")
+            append(" | package=").append(info.packageName ?: "-")
+            append(" | inputType=0x").append(Integer.toHexString(info.inputType))
+            append(" | imeOptions=0x").append(Integer.toHexString(info.imeOptions))
+            append(" | actionId=").append(info.actionId)
+            append(" | hint=").append((info.hintText ?: "").toString().ifEmpty { "-" })
+            append(" | field=").append(info.fieldName ?: "-")
+        }
+        lastEnterKeyDiagnostic = line
+        if (line != lastLoggedEnterKeyDiagnostic) {
+            lastLoggedEnterKeyDiagnostic = line
+            android.util.Log.i("KeystarEnterKey", line)
+        }
+        return action
     }
 
     private fun getGlyphForActionType(actionType: EnterActionType): GlyphIconView.Glyph {
@@ -4664,7 +4694,17 @@ class CustomKeyboardService : InputMethodService() {
         }
         activeEnterKeyIcon = icon
         container.addView(icon)
-        applyKeyTouchBehavior(container, pressHighlightColor(), resting, PILL_RADIUS_DP) { handleEnter() }
+        applyKeyTouchBehavior(
+            container,
+            pressHighlightColor(),
+            resting,
+            PILL_RADIUS_DP,
+            onLongClick = {
+                // Why this key looks the way it does: what the field declared, and the rule that won.
+                val text = lastEnterKeyDiagnostic.ifEmpty { "Enter key: no field seen yet" }
+                Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+            }
+        ) { handleEnter() }
         return container
     }
 
@@ -6396,13 +6436,28 @@ private class GlyphIconView(context: Context, var glyph: Glyph) : View(context) 
 /**
  * Which action the enter key shows and performs for a field.
  *
- * The field's own declaration is authoritative: if the app asked for Done, Go, Next, Send, Previous
- * or Search in [EditorInfo.imeOptions], or named one in [EditorInfo.actionId], that is the key,
- * whatever its hint, view id or package happens to say. The heuristics further down are only for
- * fields that declare nothing at all - an assistant search box with no declared action still has to
- * come out as a search key - and they can never turn a field that asked for Done into a magnifier.
+ * The field's own declaration is the answer. If the app names an action in
+ * [EditorInfo.imeOptions] or [EditorInfo.actionId], that is the key, whatever the field's hint, its
+ * view id or its package happens to say. The only other way to get the magnifier is a package that
+ * is a search surface in its own right, listed explicitly below. Everything else is the ordinary
+ * enter key: a field that declares nothing gets the return arrow, full stop.
  */
 internal object EnterKeyPolicy {
+
+    /** The action the enter key takes, and the rule that chose it, for the diagnostic line. */
+    data class Decision(val action: CustomKeyboardService.EnterActionType, val rule: String)
+
+    /**
+     * Packages that are search surfaces in their own right. Matched exactly or as a package prefix.
+     * This is a short, explicit list on purpose: guessing a search field from a hint, a view id or a
+     * substring is what put a magnifier on a notes app's enter key.
+     */
+    private val SEARCH_PACKAGES = listOf(
+        "com.google.android.googlequicksearchbox",
+        "com.google.android.apps.search",
+        "com.google.android.googleassistant",
+        "com.android.quicksearchbox"
+    )
 
     fun actionFor(
         imeOptions: Int,
@@ -6413,89 +6468,62 @@ internal object EnterKeyPolicy {
         fieldName: String = "",
         privateImeOptions: String = "",
         packageName: String = ""
-    ): CustomKeyboardService.EnterActionType {
+    ): CustomKeyboardService.EnterActionType = decide(
+        imeOptions, inputType, actionId, hintText, actionLabel, fieldName, privateImeOptions, packageName
+    ).action
+
+    fun decide(
+        imeOptions: Int,
+        inputType: Int,
+        actionId: Int = 0,
+        hintText: String = "",
+        actionLabel: String = "",
+        fieldName: String = "",
+        privateImeOptions: String = "",
+        packageName: String = ""
+    ): Decision {
         val rawAction = imeOptions and EditorInfo.IME_MASK_ACTION
-        val typeVariation = inputType and InputType.TYPE_MASK_VARIATION
 
-        // 1. A declared action wins outright. GO (2) through PREVIOUS (7) are the actions a field
-        //    can name; NONE (1) and UNSPECIFIED (0) are not declarations.
-        val declared = when {
-            rawAction in EditorInfo.IME_ACTION_GO..EditorInfo.IME_ACTION_PREVIOUS -> rawAction
-            actionId in EditorInfo.IME_ACTION_GO..EditorInfo.IME_ACTION_PREVIOUS -> actionId
-            else -> 0
+        // 1. What the field declared. GO (2) through PREVIOUS (7) are the actions a field can name;
+        //    NONE (1) and UNSPECIFIED (0) are not declarations.
+        if (rawAction in EditorInfo.IME_ACTION_GO..EditorInfo.IME_ACTION_PREVIOUS) {
+            return Decision(actionOf(rawAction), "declared in imeOptions")
         }
-        when (declared) {
-            EditorInfo.IME_ACTION_SEARCH -> return CustomKeyboardService.EnterActionType.SEARCH
-            EditorInfo.IME_ACTION_GO -> return CustomKeyboardService.EnterActionType.GO
-            EditorInfo.IME_ACTION_SEND -> return CustomKeyboardService.EnterActionType.SEND
-            EditorInfo.IME_ACTION_NEXT -> return CustomKeyboardService.EnterActionType.NEXT
-            EditorInfo.IME_ACTION_PREVIOUS -> return CustomKeyboardService.EnterActionType.PREVIOUS
-            EditorInfo.IME_ACTION_DONE -> return CustomKeyboardService.EnterActionType.DONE
+        if (actionId in EditorInfo.IME_ACTION_GO..EditorInfo.IME_ACTION_PREVIOUS) {
+            return Decision(actionOf(actionId), "declared in actionId")
         }
 
-        val hint = hintText.lowercase()
-        val label = actionLabel.lowercase()
-        val field = fieldName.lowercase()
-        val privateIme = privateImeOptions.lowercase()
+        // 2. A package that is a search surface on its own.
         val pkg = packageName.lowercase()
-
-        // 2. A search field that declares nothing: its search variation, its package, its view id,
-        //    or what its hint asks for. Checked before the multiline rule because assistant and AI
-        //    search boxes often set the multiline flag so a long query can wrap.
-        val isSearchVariation = typeVariation == InputType.TYPE_TEXT_VARIATION_FILTER ||
-                typeVariation == 0xa0 // TYPE_TEXT_VARIATION_WEB_SEARCH_QUERY
-        val isSearchPackage = pkg.contains("googlequicksearchbox") ||
-                pkg.contains(".apps.search") ||
-                pkg.contains("searchwidget")
-        val isSearchFieldId = field.contains("search") ||
-                field.contains("query") ||
-                field.contains("find")
-        val searchWordRegex = Regex("(?i)\\b(search|find|query|explore)\\b")
-        val askWordRegex = Regex("(?i)\\bask\\s*(google|anything|whatever|something)?\\b")
-        val arabicSearchMatch = hint.contains("\u0628\u062d\u062b") || hint.contains("\u0627\u0628\u062d\u062b") ||
-                hint.contains("\u0627\u0633\u0623\u0644") || hint.contains("\u0627\u0633\u0627\u0644") ||
-                label.contains("\u0628\u062d\u062b") || label.contains("\u0627\u0633\u0623\u0644") || label.contains("\u0627\u0633\u0627\u0644")
-        val isSearchPrompt = searchWordRegex.containsMatchIn(hint) ||
-                searchWordRegex.containsMatchIn(label) ||
-                askWordRegex.containsMatchIn(hint) ||
-                askWordRegex.containsMatchIn(label) ||
-                arabicSearchMatch ||
-                privateIme.contains("search")
-        if (isSearchVariation || isSearchPackage || isSearchFieldId || isSearchPrompt) {
-            return CustomKeyboardService.EnterActionType.SEARCH
+        if (SEARCH_PACKAGES.any { pkg == it || pkg.startsWith("$it.") }) {
+            return Decision(CustomKeyboardService.EnterActionType.SEARCH, "search app package")
         }
 
-        // 3. Note-taking areas, document editors and any multiline field: Enter is a newline.
+        // 3. The field told us not to perform an action from the enter key.
+        if ((imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
+            return Decision(CustomKeyboardService.EnterActionType.NEWLINE, "no-enter-action flag")
+        }
+
+        // 4. Note-taking areas, document editors and any multiline field: Enter is a newline.
+        val typeVariation = inputType and InputType.TYPE_MASK_VARIATION
         val isMultiLine = (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0 ||
                 (inputType and InputType.TYPE_TEXT_FLAG_IME_MULTI_LINE) != 0 ||
                 typeVariation == InputType.TYPE_TEXT_VARIATION_LONG_MESSAGE
-        if (isMultiLine) return CustomKeyboardService.EnterActionType.NEWLINE
-
-        // 4. The field told us not to perform an action from the enter key.
-        if ((imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) {
-            return CustomKeyboardService.EnterActionType.NEWLINE
+        if (isMultiLine) {
+            return Decision(CustomKeyboardService.EnterActionType.NEWLINE, "multiline field")
         }
 
-        // 5. What the field looks like, for the fields that declare nothing.
-        if (typeVariation == InputType.TYPE_TEXT_VARIATION_SHORT_MESSAGE ||
-            label.contains("send") || label.contains("\u0625\u0631\u0633\u0627\u0644")
-        ) {
-            return CustomKeyboardService.EnterActionType.SEND
-        }
-        if (typeVariation == InputType.TYPE_TEXT_VARIATION_URI ||
-            field.contains("omnibox") || field.contains("url_bar") ||
-            label.contains("go") || label.contains("\u0627\u0630\u0647\u0628")
-        ) {
-            return CustomKeyboardService.EnterActionType.GO
-        }
-        if (label.contains("next") || label.contains("\u0627\u0644\u062a\u0627\u0644\u064a")) {
-            return CustomKeyboardService.EnterActionType.NEXT
-        }
-        if (label.contains("done") || label.contains("\u062a\u0645")) {
-            return CustomKeyboardService.EnterActionType.DONE
-        }
+        // 5. A field that declares nothing: the ordinary enter key.
+        return Decision(CustomKeyboardService.EnterActionType.NEWLINE, "default")
+    }
 
-        // 6. Plain text: the normal enter key.
-        return CustomKeyboardService.EnterActionType.NEWLINE
+    private fun actionOf(action: Int): CustomKeyboardService.EnterActionType = when (action) {
+        EditorInfo.IME_ACTION_SEARCH -> CustomKeyboardService.EnterActionType.SEARCH
+        EditorInfo.IME_ACTION_GO -> CustomKeyboardService.EnterActionType.GO
+        EditorInfo.IME_ACTION_SEND -> CustomKeyboardService.EnterActionType.SEND
+        EditorInfo.IME_ACTION_NEXT -> CustomKeyboardService.EnterActionType.NEXT
+        EditorInfo.IME_ACTION_PREVIOUS -> CustomKeyboardService.EnterActionType.PREVIOUS
+        EditorInfo.IME_ACTION_DONE -> CustomKeyboardService.EnterActionType.DONE
+        else -> CustomKeyboardService.EnterActionType.NEWLINE
     }
 }
